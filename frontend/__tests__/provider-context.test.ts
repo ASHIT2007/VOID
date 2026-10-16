@@ -1,3 +1,4 @@
+vi.mock('@/lib/ai/personalization', async () => { const { defaultPersonalization } = await import('@void/shared/personalization.mjs'); return { loadPersonalization: async () => defaultPersonalization() }; });
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 const mocks = vi.hoisted(() => ({ admin: false, models: [] as Record<string, unknown>[], connections: [] as Record<string, unknown>[] }));

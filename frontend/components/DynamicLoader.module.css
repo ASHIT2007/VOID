@@ -1,0 +1,53 @@
+.activity {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  width: 22px;
+  height: 20px;
+  color: #858585;
+}
+
+:global(.dark) .activity { color: #a3a3a3; }
+
+.glyph,
+.shimmer {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.shimmer {
+  pointer-events: none;
+  color: #b3b3b3;
+  mask-image: linear-gradient(90deg, transparent 30%, #000 50%, transparent 70%);
+  mask-size: 250% 100%;
+  mask-repeat: no-repeat;
+  animation: skeleton-sweep 2.4s ease-in-out infinite;
+}
+
+:global(.dark) .shimmer { color: #d0d0d0; }
+
+.modelGlyph { position: relative; width: 22px; height: 20px; }
+.modelSymbol {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 15px;
+  height: 15px;
+  background-color: currentColor;
+  mask-size: contain;
+  mask-position: center;
+  mask-repeat: no-repeat;
+}
+.modelActivity { position: absolute; right: 0; bottom: 0; }
+
+@keyframes skeleton-sweep {
+  0%, 15% { mask-position: 150% 0; }
+  85%, 100% { mask-position: -50% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shimmer { display: none; animation: none; }
+}

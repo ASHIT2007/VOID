@@ -44,7 +44,7 @@ export type ExecutionIdentity = { agentId?: string; role?: string; roleLabel?: s
 
 export type AgentEvent = (
   | ClientToolEvent
-  | { type: 'usage_record'; id: string; providerId: string; modelId: string; inputTokens: number; outputTokens: number; estimated: boolean }
+  | { type: 'usage_record'; userId?: string; id: string; providerId: string; modelId: string; inputTokens: number; outputTokens: number; estimated: boolean }
   | { type: 'effort'; requested: 'auto' | 'low' | 'medium' | 'high'; effective: 'low' | 'medium' | 'high'; reason: string; agentCount: number; searchMode: 'off' | 'standard' | 'advanced'; simple: boolean }
   | { type: 'effort_recovery'; message: string }
   | { type: 'thinking'; content: string }
@@ -679,7 +679,7 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<void> {
           const toolTextLength = Array.from(toolCallMap.values())
             .reduce((total, call) => total + call.function.name.length + call.function.arguments.length, 0);
           recordTokens(platform, modelId, keyId, estimatedTokens + Math.ceil((fullText.length + toolTextLength) / 4));
-          onEvent({ type: 'usage_record', id: crypto.randomUUID(), providerId: platform, modelId,
+          onEvent({ type: 'usage_record', userId: currentByokContext()?.userId, id: crypto.randomUUID(), providerId: platform, modelId,
             inputTokens: reportedUsage?.prompt_tokens ?? estimateMessageTokens(routedMessages) + Math.ceil(JSON.stringify(executionSchemas).length / 4), outputTokens: reportedUsage?.completion_tokens ?? Math.ceil((fullText.length + toolTextLength) / 4), estimated: !reportedUsage });
           recordSuccess(route.modelDbId);
           recordKeySuccess(route.keyId);

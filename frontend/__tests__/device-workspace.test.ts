@@ -49,6 +49,8 @@ describe('real device-generated files', () => {
     expect(await zip.file('ppt/slides/slide1.xml')!.async('string')).toContain('A useful insight');
     expect(await zip.file('ppt/notesSlides/notesSlide1.xml')!.async('string')).toContain('Explain this finding');
     expect(await zip.file('ppt/charts/chart1.xml')!.async('string')).toContain('27');
+    const extracted = await readDeviceFile(new File([file.blob], 'sales.pptx'));
+    expect(extracted).toContain('Slide 1'); expect(extracted).toContain('A useful insight'); expect(extracted).toContain('Comparison');
   });
   it('writes multiple Excel sheets, formulas, styles and native chart relationships', async () => {
     const file = await generateDeviceFile('generate_spreadsheet', { title: 'Budget', sheets: [
@@ -60,7 +62,8 @@ describe('real device-generated files', () => {
     const workbook = new ExcelJS.Workbook(); await workbook.xlsx.load(buffer);
     expect(workbook.getWorksheet('Sales')!.getCell('B4').value).toEqual({ formula: 'SUM(B2:B3)', result: 39 });
     expect(workbook.getWorksheet('Sales')!.getCell('B4').numFmt).toBe('0.00'); expect(workbook.getWorksheet('Notes')!.getCell('A2').value).toBe('Illustrative values');
-    expect(await readDeviceFile(new File([file.blob], 'budget.xlsx'))).toContain('Illustrative values');
+    const extracted = await readDeviceFile(new File([file.blob], 'budget.xlsx'));
+    expect(extracted).toContain('Illustrative values'); expect(extracted).not.toContain('_VOID_Chart');
   });
   it('writes an actual PDF with fillable form fields', async () => {
     const file = await generateDeviceFile('generate_pdf', { title: 'Report', sections, fields: [{ name: 'reviewer', label: 'Reviewer' }] });
@@ -70,6 +73,32 @@ describe('real device-generated files', () => {
   it('rejects renamed Office files and invalid chart pairings', async () => {
     await expect(generateDeviceFile('file_write', { filename: 'fake.docx', content: '<html>Fake</html>' })).rejects.toThrow('format generator');
     await expect(generateDeviceFile('generate_presentation', { title: 'Invalid', slides: [{ title: 'Chart', chart: { type: 'bar', labels: ['A'], values: [1, 2] } }] })).rejects.toThrow('matching');
+    await expect(generateDeviceFile('generate_document', { title: 'Invalid', sections: [null] })).rejects.toThrow('Each content item must be an object');
+  });
+  it('preserves raw text exactly and rejects missing or oversized content instead of silently truncating it', async () => {
+    const content = 'name\tvalue\nSample\t12\n';
+    const file = await generateDeviceFile('file_write', { filename: '../sample.tsv', content });
+    expect(file.filename).toBe('sample.tsv'); expect(await file.blob.text()).toBe(content);
+    expect(await readDeviceFile(new File([file.blob], file.filename))).toBe(content);
+    await expect(generateDeviceFile('file_write', { filename: 'missing.txt' })).rejects.toThrow('Supply text content');
+    await expect(generateDeviceFile('file_write', { filename: 'large.txt', content: 'x'.repeat(100001) })).rejects.toThrow('100,000');
+  });
+  it('extracts PowerPoint in deck order and decodes Office entities once', async () => {
+    const zip = new JSZip();
+    zip.file('ppt/slides/slide1.xml', '<p:sld><a:p><a:r><a:t>Second &amp;#60; &amp; text</a:t></a:r></a:p></p:sld>');
+    zip.file('ppt/slides/slide2.xml', '<p:sld><a:p><a:r><a:t>First &#x1f31f;</a:t></a:r></a:p></p:sld>');
+    zip.file('ppt/presentation.xml', '<p:presentation><p:sldIdLst><p:sldId id="2" r:id="rId2"/><p:sldId id="1" r:id="rId1"/></p:sldIdLst></p:presentation>');
+    zip.file('ppt/_rels/presentation.xml.rels', '<Relationships><Relationship Id="rId1" Target="slides/slide1.xml"/><Relationship Id="rId2" Target="slides/slide2.xml"/></Relationships>');
+    const content = await readDeviceFile(new File([await zip.generateAsync({ type: 'uint8array' })], 'ordered.pptx'));
+    expect(content).toContain('Slide 1\nFirst 🌟'); expect(content).toContain('Slide 2\nSecond &#60; & text');
+    expect(content!.indexOf('First')).toBeLessThan(content!.indexOf('Second'));
+  });
+  it('keeps user-created hidden sheets available when extracting a workbook', async () => {
+    const workbook = new ExcelJS.Workbook();
+    workbook.addWorksheet('Summary').addRow(['Overview']);
+    workbook.addWorksheet('Source data', { state: 'hidden' }).addRow(['Useful hidden source']);
+    const content = await readDeviceFile(new File([new Uint8Array(await workbook.xlsx.writeBuffer())], 'sources.xlsx'));
+    expect(content).toContain('Useful hidden source');
   });
 });
 describe('device transparency', () => {

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomBytes, randomUUID } from 'node:crypto';
 import type { ToolResult } from './tool-registry.js';
-export type ClientToolEvent = { type: 'client_tool'; requestId: string; token: string; name: string; args: Record<string, unknown>; expiresAt: number };
+export type ClientToolEvent = { type: 'client_tool'; userId: string; requestId: string; token: string; name: string; args: Record<string, unknown>; expiresAt: number };
 type Context = { userId: string; signal: AbortSignal; emit: (event: ClientToolEvent) => void };
 const context = new AsyncLocalStorage<Context>();
 const pending = new Map<string, { userId: string; token: string; resolve: (result: ToolResult) => void }>();
@@ -19,7 +19,7 @@ export async function requestClientTool(name: string, args: Record<string, unkno
     const timer = setTimeout(() => complete({ content: 'The browser operation timed out without completing. No success can be assumed.', error: 'browser_timeout' }), timeoutMs);
     pending.set(requestId, { userId: current.userId, token, resolve: complete });
     current.signal.addEventListener('abort', aborted, { once: true });
-    try { current.emit({ type: 'client_tool', requestId, token, name, args, expiresAt: Date.now() + timeoutMs }); }
+    try { current.emit({ type: 'client_tool', userId: current.userId, requestId, token, name, args, expiresAt: Date.now() + timeoutMs }); }
     catch { complete({ content: 'The browser could not receive this operation. No success can be assumed.', error: 'browser_unavailable' }); }
   });
 }

@@ -5,7 +5,7 @@ import { GET as settings, PUT as saveSettings } from '../app/api/voice/settings/
 import { POST as speak } from '../app/api/tts/route';
 import { GET as liveTranscription, POST as transcribe } from '../app/api/transcribe/route';
 
-const state = vi.hoisted(() => ({ owner: 'user-a' as string | null, config: {} as Record<string, unknown>, connections: [] as Record<string, unknown>[], queries: [] as Array<{ table: string; filters: Record<string, unknown> }>, saved: null as unknown, missingStorage: false }));
+const state = vi.hoisted(() => ({ owner: 'user-a' as string | null, config: {} as Record<string, unknown>, connections: [] as Record<string, unknown>[], queries: [] as Array<{ table: string; filters: Record<string, unknown> }>, saved: null as unknown, missingStorage: false, personalization: '' }));
 vi.mock('../lib/deployment-access', () => ({ requireDeploymentAccess: () => null }));
 vi.mock('../lib/ai/server', () => ({
   authenticatedUser: async () => state.owner,
@@ -13,7 +13,7 @@ vi.mock('../lib/ai/server', () => ({
   loadByokContext: async () => ({ models: [{ id: 'brain-a', enabled: true, capabilities: { text: true, streaming: true } }] }),
   serviceDb: () => ({ from: (table: string) => {
     const filters: Record<string, unknown> = {}; state.queries.push({ table, filters });
-    const result = async () => table === 'voice_preferences'
+    const result = async () => table === 'profiles' ? { data: { system_prompt: state.personalization }, error: null } : table === 'voice_preferences'
       ? { data: { config: state.config }, error: state.missingStorage ? new Error('missing table') : null }
       : { data: state.connections.find(row => Object.entries(filters).every(([key, value]) => row[key] === value)), error: null };
     const query = { select: () => query, eq: (key: string, value: unknown) => { filters[key] = value; return query; }, maybeSingle: result, single: result,
@@ -27,7 +27,7 @@ function config(values: Partial<VoiceConfig> = {}) { state.config = { ...DEFAULT
 function connection(provider: string, user = 'user-a', extra = {}) { state.connections.push({ id: `connection-${provider}`, user_id: user, provider_id: provider, enabled: true, status: 'connected', ...extra }); }
 function native(provider: 'openai' | 'google' = 'openai') { config({ mode: 'native', nativeProvider: provider, nativeConnectionId: `connection-${provider}`, nativeModel: provider === 'google' ? 'gemini-3.8-live' : 'gpt-realtime-2.1', nativeVoice: provider === 'google' ? 'Kore' : 'marin' }); connection(provider); }
 beforeEach(() => {
-  state.owner = 'user-a'; state.connections = []; state.queries = []; state.saved = null; state.missingStorage = false; config();
+  state.personalization = ''; state.owner = 'user-a'; state.connections = []; state.queries = []; state.saved = null; state.missingStorage = false; config();
   fetchMock.mockReset(); vi.stubGlobal('fetch', fetchMock);
   for (const name of ['OPENAI_API_KEY', 'GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GROQ_API_KEY', 'DEEPGRAM_API_KEY', 'ELEVENLABS_API_KEY', 'CARTESIA_API_KEY']) vi.stubEnv(name, 'DO-NOT-USE-DEPLOYMENT-KEY');
 });
@@ -59,6 +59,15 @@ describe('BYOK voice ownership and saved configuration', () => {
   });
 });
 describe('native temporary credentials', () => {
+  it.each(['openai', 'google'] as const)('applies saved persona instructions to a new %s voice session', async provider => {
+    native(provider); state.personalization = 'Use a patient teaching style with worked examples.';
+    fetchMock.mockResolvedValue(Response.json(provider === 'openai' ? { value: 'temporary' } : { name: 'auth_tokens/temporary' }));
+    const response = await session(request('voice/session')); expect(response.status).toBe(200);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body);
+    const instructions = provider === 'openai' ? body.session.instructions : body.liveConnectConstraints.config.systemInstruction.parts[0].text;
+    expect(instructions).toContain('patient teaching style'); expect(instructions).toContain('Hinglish');
+    expect(state.queries).toContainEqual({ table: 'profiles', filters: { id: 'user-a' } });
+  });
   it('mints constrained OpenAI credentials using only the owner key', async () => {
     native(); fetchMock.mockResolvedValue(Response.json({ value: 'temporary-openai', expires_at: 123 }));
     const response = await session(request('voice/session')); expect(response.status).toBe(200);

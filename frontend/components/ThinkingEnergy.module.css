@@ -1,0 +1,53 @@
+.fill {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(105deg, #6975f5 0%, #8d5ce6 52%, #a475ed 100%);
+  opacity: 0;
+  transition: opacity 700ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.fill[data-active="true"] {
+  opacity: 1;
+}
+
+.star {
+  position: absolute;
+  border-radius: 50%;
+  background: #fff;
+  opacity: 0.5;
+  animation: twinkle var(--star-duration) ease-in-out var(--star-delay) infinite;
+  animation-play-state: paused;
+}
+
+.fill[data-active="true"] .star {
+  animation-play-state: running;
+}
+
+.sparkle {
+  border-radius: 0;
+  clip-path: polygon(50% 0%, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0% 50%, 38% 38%);
+}
+
+@keyframes twinkle {
+  0%, 100% {
+    opacity: 0.25;
+    transform: translate(-0.5px, 0) scale(0.9);
+  }
+  50% {
+    opacity: 0.65;
+    transform: translate(0.5px, -0.5px) scale(1.05);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fill {
+    transition: none;
+  }
+
+  .star {
+    animation: none;
+  }
+}

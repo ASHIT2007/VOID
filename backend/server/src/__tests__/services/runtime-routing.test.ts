@@ -4,7 +4,7 @@ import { encrypt, initEncryptionKey } from '../../lib/crypto.js';
 import { routeRequest, recordKeySuccess, clearUnavailableModels } from '../../services/router.js';
 import { withByokContext, type ByokModel } from '../../ai/byok-context.js';
 import { getProvider, resolveProvider } from '../../providers/index.js';
-import { runAgentLoop, type AgentEvent } from '../../agent/agent-loop.js';
+import { runAgentLoop, type AgentEvent, type ExecutionIdentity } from '../../agent/agent-loop.js';
 import { registerTool } from '../../agent/tool-registry.js';
 import { OpenAICompatProvider } from '../../providers/openai-compat.js';
 
@@ -19,6 +19,13 @@ beforeEach(() => {
   clearUnavailableModels();
 });
 afterEach(() => vi.unstubAllEnvs());
+
+type ModelIdentity = Required<Pick<ExecutionIdentity, 'modelId' | 'platform' | 'uiName'>> & Pick<ExecutionIdentity, 'connectedModelId'>;
+function expectPrimaryEvent(events: AgentEvent[], event: Partial<AgentEvent>, model: ModelIdentity = { modelId: 'configured-managed-model', platform: 'groq', uiName: 'VOID managed' }) {
+  // Event provenance is part of the runtime contract; optional fields may grow
+  // without changing the exact tool result or final answer being verified.
+  expect(events).toContainEqual(expect.objectContaining({ agentId: 'primary', role: 'primary', roleLabel: 'Primary', ...model, ...event }));
+}
 
 describe('agent routing without a local key pool', () => {
   it('routes managed text/tool calls and records success without initializing SQLite', () => {
@@ -78,8 +85,8 @@ describe('agent routing without a local key pool', () => {
       allowedTools: ['calculator'], maxIterations: 3, onEvent: event => events.push(event) });
     expect(handler).toHaveBeenCalledWith({ expression: '2+2' });
     expect(stream).toHaveBeenCalledTimes(2);
-    expect(events).toContainEqual({ type: 'tool_result', callId: 'calculator-call', content: '4', error: undefined });
-    expect(events).toContainEqual({ type: 'done', fullText: 'The answer is 4.' });
+    expectPrimaryEvent(events, { type: 'tool_result', callId: 'calculator-call', content: '4', error: undefined });
+    expectPrimaryEvent(events, { type: 'done', fullText: 'The answer is 4.' });
     expect(events.some(event => event.type === 'error')).toBe(false);
     expect(hasDb()).toBe(false);
   });
@@ -109,8 +116,8 @@ describe('agent routing without a local key pool', () => {
     expect(stream).toHaveBeenCalledTimes(2);
     const text = events.filter((event): event is Extract<AgentEvent, { type: 'text_delta' }> => event.type === 'text_delta').map(event => event.content).join('');
     expect(text).toBe('Shisui Uchiha is known for Kotoamatsukami.');
-    expect(events).toContainEqual({ type: 'done', fullText: text });
-    expect(events).toContainEqual({ type: 'progress', action: 'Preparing the answer from the results' });
+    expectPrimaryEvent(events, { type: 'done', fullText: text });
+    expectPrimaryEvent(events, { type: 'progress', action: 'Preparing the answer from the results' });
     expect(events.some(event => event.type === 'error')).toBe(false);
   });
 
@@ -173,7 +180,8 @@ describe('agent routing without a local key pool', () => {
         allowedTools: ['calculator'], maxIterations: 3, onEvent: event => events.push(event) }));
     expect(handler).toHaveBeenCalledTimes(1); expect(stream).toHaveBeenCalledTimes(2);
     const visible = events.filter((event): event is Extract<AgentEvent, { type: 'text_delta' }> => event.type === 'text_delta').map(event => event.content).join('');
-    expect(visible).toBe('The answer is 4.'); expect(events).toContainEqual({ type: 'done', fullText: visible });
+    expect(visible).toBe('The answer is 4.');
+    expectPrimaryEvent(events, { type: 'done', fullText: visible }, { modelId: 'compatible-chat-model', platform: providerId, uiName: 'Connected model', connectedModelId: `model-${providerId}` });
   });
 
   it('retries a custom API once without native tools when the API rejects them', async () => {
@@ -193,7 +201,7 @@ describe('agent routing without a local key pool', () => {
       encryptedKey: credential.encrypted, iv: credential.iv, authTag: credential.authTag, enabled: true, capabilities: { text: true, streaming: true, vision: false, toolCalling: true } }] }, () => runAgentLoop({ message: 'Calculate 2+2', mode: 'normal', searchMode: 'off', allowedTools: ['calculator'],
         maxProviderAttempts: 1, maxIterations: 3, onEvent: event => events.push(event) }));
     expect(stream).toHaveBeenCalledTimes(3); expect(handler).toHaveBeenCalledTimes(1);
-    expect(events).toContainEqual({ type: 'done', fullText: 'The answer is 4.' });
+    expectPrimaryEvent(events, { type: 'done', fullText: 'The answer is 4.' }, { modelId: 'compat-model', platform: 'custom', uiName: 'Custom model', connectedModelId: 'compat-model' });
     expect(events.some(event => event.type === 'error')).toBe(false);
   });
 
@@ -210,7 +218,7 @@ describe('agent routing without a local key pool', () => {
     const events: AgentEvent[] = [];
     await runAgentLoop({ message: 'Calculate 2+2', mode: 'normal', searchMode: 'off', allowedTools: ['calculator'], maxIterations: 4, onEvent: event => events.push(event) });
     expect(handler).toHaveBeenCalledTimes(1); expect(handler).toHaveBeenCalledWith({ expression: '2+2' });
-    expect(events).toContainEqual({ type: 'done', fullText: 'The answer is 4.' });
+    expectPrimaryEvent(events, { type: 'done', fullText: 'The answer is 4.' });
   });
 
   it('advertises a newly discovered skill schema before invoking its handler', async () => {
@@ -229,7 +237,7 @@ describe('agent routing without a local key pool', () => {
     const events: AgentEvent[] = [];
     await runAgentLoop({ message: 'Find the right tool to summarize this document', mode: 'normal', searchMode: 'off', allowedTools: ['tool_search', 'future_skill'], maxIterations: 4, onEvent: event => events.push(event) });
     expect(handler).toHaveBeenCalledWith({ document: 'one' });
-    expect(events).toContainEqual({ type: 'done', fullText: 'Here is the verified document summary.' });
+    expectPrimaryEvent(events, { type: 'done', fullText: 'Here is the verified document summary.' });
   });
 
   it('reuses a repeated successful read and asks for the final answer instead of looping on tools', async () => {
@@ -243,7 +251,7 @@ describe('agent routing without a local key pool', () => {
     const events: AgentEvent[] = [];
     await runAgentLoop({ message: 'Calculate 2+2', mode: 'normal', searchMode: 'off', allowedTools: ['calculator'], maxIterations: 8, onEvent: event => events.push(event) });
     expect(handler).toHaveBeenCalledTimes(1); expect(stream).toHaveBeenCalledTimes(3);
-    expect(events).toContainEqual({ type: 'done', fullText: 'The answer is 4.' });
+    expectPrimaryEvent(events, { type: 'done', fullText: 'The answer is 4.' });
   });
 
   it('does not reuse results for different nested arguments', async () => {
@@ -258,7 +266,7 @@ describe('agent routing without a local key pool', () => {
     });
     const events: AgentEvent[] = [];
     await runAgentLoop({ message: 'Calculate both totals', mode: 'normal', searchMode: 'off', allowedTools: ['calculator'], maxIterations: 4, onEvent: event => events.push(event) });
-    expect(handler).toHaveBeenCalledTimes(2); expect(events).toContainEqual({ type: 'done', fullText: 'The results are 3 and 7.' });
+    expect(handler).toHaveBeenCalledTimes(2); expectPrimaryEvent(events, { type: 'done', fullText: 'The results are 3 and 7.' });
   });
 
   it('does not use text transport to bypass a user-disabled tools setting', async () => {

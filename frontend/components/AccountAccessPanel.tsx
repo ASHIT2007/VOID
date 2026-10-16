@@ -6,7 +6,7 @@ import { useState } from 'react';
 import { PLAN_DETAILS, type AccountPlan } from '@/lib/plans';
 
 const capabilities = [
-  { icon: Brain, name: 'Reasoning', free: 'Penumbra · Umbra', pro: 'Includes Tenebrae' },
+  { icon: Brain, name: 'Reasoning', free: 'Light · Medium', pro: 'Includes Max' },
   { icon: FileImage, name: 'Images & files', free: 'Limited usage', pro: 'Full application access' },
   { icon: Mic, name: 'Voice', free: 'Not included', pro: 'Enabled' },
   { icon: Gauge, name: 'Routing', free: 'Standard priority', pro: 'Highest application priority' },

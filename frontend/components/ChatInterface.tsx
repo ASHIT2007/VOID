@@ -3659,7 +3659,6 @@ export default function ChatInterface({
   const [userEmail, setUserEmail] = useState<string | null>(null);
   const [chatFontSize, setChatFontSize] = useState("medium");
   const [messageStyle, setMessageStyle] = useState("classic");
-  const [systemPrompt, setSystemPrompt] = useState<string>("");
   const [loadingStage, setLoadingStage] = useState("thinking");
   const [isGeneratingImage, setIsGeneratingImage] = useState(false);
   const [isVoiceModeActive, setIsVoiceModeActive] = useState(false);
@@ -3867,11 +3866,10 @@ export default function ChatInterface({
         setUserEmail(session.user.email || null);
         const { data: profile } = await supabase
           .from("profiles")
-          .select("default_model, system_prompt")
+          .select("default_model")
           .eq("id", session.user.id)
           .single();
         if (profile) {
-          setSystemPrompt(profile.system_prompt || "");
           if (profile.default_model) {
             const modelMapping: Record<string, string> = {
               llama3_3_pro: "Auto",
@@ -3892,9 +3890,6 @@ export default function ChatInterface({
     const handleSettingsUpdate = (e: Event) => {
       const customEvent = e as CustomEvent;
       if (customEvent.detail) {
-        if (typeof customEvent.detail.systemPrompt === "string") {
-          setSystemPrompt(customEvent.detail.systemPrompt);
-        }
         if (customEvent.detail.defaultModel) {
           const modelMapping: Record<string, string> = {
             llama3_3_pro: "Auto",
@@ -4603,7 +4598,7 @@ export default function ChatInterface({
         body: JSON.stringify({
           messages: requestMessages,
           model: "Auto",
-          systemPrompt: systemPrompt,
+
           reasoningEffort,
 
           attachments: requestAttachments,
@@ -5142,9 +5137,9 @@ export default function ChatInterface({
     maxUsage: 1000,
   };
   const thinkingLevels: Array<{ value: ReasoningEffort; label: string }> = [
-    { value: "low", label: "Penumbra" },
-    { value: "medium", label: "Umbra" },
-    { value: "high", label: "Tenebrae" },
+    { value: "low", label: "Light" },
+    { value: "medium", label: "Medium" },
+    { value: "high", label: "Max" },
   ];
   const thinkingEffortIndex = Math.max(0, thinkingLevels.findIndex((level) => level.value === reasoningEffort));
   const thinkingLabel = thinkingLevels[thinkingEffortIndex].label;
@@ -5223,18 +5218,18 @@ export default function ChatInterface({
                   {thinkingLabel}
                 </motion.span>
               </AnimatePresence>
-              <ChevronRight size={14} className="ml-1 inline-block text-gray-400" aria-hidden="true" />
             </div>
             <div className="relative h-8 min-w-0">
               <div className="absolute inset-x-3 top-1/2 h-5 -translate-y-1/2">
                 <div className="absolute inset-0 overflow-hidden rounded-full bg-gray-200 dark:bg-[#4A4A4A]">
                   <motion.div
-                    className={`absolute inset-y-0 left-0 rounded-full bg-white ${thinkingEffortIndex === 2 ? 'hidden motion-reduce:block' : ''}`}
+                    className="absolute inset-y-0 left-0 overflow-hidden rounded-full bg-white"
                     animate={{ width: thinkingStopPositions[thinkingEffortIndex] }}
                     transition={{ duration: .18, ease: 'easeOut' }}
-                  />
+                  >
+                    <ThinkingEnergy active={thinkingEffortIndex === 2} />
+                  </motion.div>
                 </div>
-                {thinkingEffortIndex === 2 && <ThinkingEnergy level={2} />}
                 <motion.div
                   className="pointer-events-none absolute top-1/2 z-20 h-6 w-6 rounded-full border border-gray-300 bg-white shadow-md dark:border-[#606060] dark:bg-[#F5F5F5]"
                   animate={{ left: thinkingStopPositions[thinkingEffortIndex], x: "-50%", y: "-50%" }}
@@ -5499,7 +5494,7 @@ const handleRegenerate = async (index: number) => {
       body: JSON.stringify({
         messages: requestBaseMessages,
         model: "Auto",
-        systemPrompt: systemPrompt,
+
         reasoningEffort,
 
         attachments: regenerateAttachments,
@@ -6415,7 +6410,7 @@ return (
                                 body: JSON.stringify({
                                   messages: prepareStudioMessages(compactMessagesForTransport(newMessagesWithEdit)),
                                   model: "Auto",
-                                  systemPrompt: systemPrompt,
+
                                   reasoningEffort,
 
                                   attachments: getMessageAttachments(editedMsg),

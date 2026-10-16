@@ -1,0 +1,13 @@
+export type PersonalSkill = { id: string; name: string; description: string; content: string; enabled: boolean; mode: 'relevant' | 'always'; source: string };
+export type PersonalizationConfig = { kind: 'void.personalization'; version: 1; enabled: boolean; about: string; instructions: string; persona: { name: string; instructions: string }; response: { tone: 'adaptive' | 'warm' | 'direct' | 'formal'; depth: 'adaptive' | 'concise' | 'balanced' | 'detailed'; format: 'adaptive' | 'prose' | 'bullets' | 'steps'; language: string }; skills: PersonalSkill[] };
+export const PERSONALIZATION_KIND: string;
+export const PERSONALIZATION_LIMITS: Readonly<{ skills: number; skillContent: number; activeContent: number; instructions: number; about: number; persona: number; importBytes: number; context: number }>;
+export const TONES: PersonalizationConfig['response']['tone'][];
+export const DEPTHS: PersonalizationConfig['response']['depth'][];
+export const FORMATS: PersonalizationConfig['response']['format'][];
+export function defaultPersonalization(): PersonalizationConfig;
+export function parsePersonalization(value: unknown): PersonalizationConfig;
+export function readPersonalization(stored: unknown): PersonalizationConfig;
+export function compilePersonalization(config: PersonalizationConfig): string;
+export function importMarkdownSkill(raw: string, filename?: string): Omit<PersonalSkill, 'id'>;
+export function uniqueSkillName(name: string, skills: Pick<PersonalSkill, 'name'>[]): string;

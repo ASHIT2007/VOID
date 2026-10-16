@@ -29,7 +29,8 @@ attachmentsRouter.post('/', (req, res) => {
 });
 attachmentsRouter.get('/:id', async (req, res) => {
   try {
-    const filePath = attachmentPath(String(req.params.id));
+    const id = String(req.params.id);
+    const filePath = attachmentPath(id);
     const handle = await open(filePath, 'r');
     const header = Buffer.alloc(16);
     try { await handle.read(header, 0, 16, 0); } finally { await handle.close(); }
@@ -42,7 +43,10 @@ attachmentsRouter.get('/:id', async (req, res) => {
       : 'application/octet-stream';
     res.setHeader('Content-Type', mime);
     res.setHeader('Content-Disposition', mime === 'application/octet-stream' ? 'attachment' : 'inline');
-    res.sendFile(filePath, (error) => {
+    // The configured storage root can contain hidden parent directories. Pass
+    // only the validated UUID to sendFile so its dotfile check stays scoped to
+    // the requested filename rather than rejecting a trusted storage root.
+    res.sendFile(id, { root: attachmentDirectory }, (error) => {
       if (error && !res.headersSent) res.status(404).end();
     });
   } catch { res.status(404).end(); }

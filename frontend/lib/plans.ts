@@ -16,7 +16,7 @@ export const PLAN_DETAILS = {
     description: "Core chat access with fair-use limits from the configured model providers.",
     features: [
       "Standard text chat and model selection",
-      "Penumbra and Umbra reasoning",
+      "Light and Medium reasoning",
       "Limited file and image-generation usage",
       "Standard routing priority",
     ],
@@ -25,7 +25,7 @@ export const PLAN_DETAILS = {
     name: "Administrator Pro",
     description: "Full VOID feature access for the administrator account.",
     features: [
-      "Penumbra, Umbra, and Tenebrae reasoning",
+      "Light, Medium, and Max reasoning",
       "Full image, file, and voice features",
       "Highest application routing priority",
       "No application-level message cap",

@@ -10,7 +10,7 @@ export type EffortInfo = {
 export default function EffortNotice({ info, recovery }: { info?: EffortInfo; recovery?: string }) {
   if (!info && !recovery) return null;
   const escalated = info?.requested === 'auto' && info.effective === 'high';
-  const effortLabel = info ? ({ low: 'Penumbra', medium: 'Umbra', high: 'Tenebrae' } as const)[info.effective] : '';
+  const effortLabel = info ? ({ low: 'Light', medium: 'Medium', high: 'Max' } as const)[info.effective] : '';
   return <div className="mb-3 max-w-full text-[11px] leading-relaxed text-gray-500 dark:text-gray-400" role="status">
     {info && <span title={info.reason}>
       {info.requested === 'auto' ? 'Auto · ' : ''}<span>{effortLabel}</span>

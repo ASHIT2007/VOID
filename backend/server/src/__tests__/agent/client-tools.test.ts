@@ -6,11 +6,19 @@ describe('device workspace bridge', () => {
     const events: ClientToolEvent[] = [];
     const work = withClientTools({ userId: 'alice', signal: new AbortController().signal, emit: e => events.push(e) }, () => requestClientTool('file_write', { filename: 'test.txt', content: 'example' }));
     const event = events[0];
+    expect(event.userId).toBe('alice');
     expect(completeClientTool('bob', event.requestId, event.token, { content: 'wrong user' })).toBe(false);
     expect(completeClientTool('alice', event.requestId, 'wrong-token', { content: 'wrong token' })).toBe(false);
     expect(completeClientTool('alice', event.requestId, event.token, { content: 'Approved device result' })).toBe(true);
     expect(await work).toEqual({ content: 'Approved device result' });
     expect(completeClientTool('alice', event.requestId, event.token, { content: 'replay' })).toBe(false);
+  });
+  it('preserves the initiating account on concurrent events regardless of tool arguments', async () => {
+    const events: ClientToolEvent[] = [];
+    const work = ['alice', 'bob'].map(userId => withClientTools({ userId, signal: new AbortController().signal, emit: event => events.push(event) }, () => requestClientTool('file_write', { userId: 'forged', filename: 'note.txt', content: 'Text' })));
+    expect(events.map(event => event.userId)).toEqual(['alice', 'bob']);
+    for (const event of events) expect(completeClientTool(event.userId, event.requestId, event.token, { content: 'Created for the original account.' })).toBe(true);
+    await expect(Promise.all(work)).resolves.toHaveLength(2);
   });
   it('cleans up cancellation and times out without assuming an action succeeded', async () => {
     vi.useFakeTimers();

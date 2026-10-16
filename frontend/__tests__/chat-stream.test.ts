@@ -1,3 +1,4 @@
+vi.mock('@/lib/ai/personalization', async () => { const { defaultPersonalization } = await import('@void/shared/personalization.mjs'); return { loadPersonalization: async () => defaultPersonalization() }; });
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { POST } from '../app/api/chat/route';
@@ -27,6 +28,26 @@ async function readEvents(events: Record<string, unknown>[], request = 'Explain 
 }
 
 describe('backend progress reaching the chat stream', () => {
+  it('binds legacy and current workspace events to the original authenticated stream account', async () => {
+    const events = await readEvents([
+      { type: 'client_tool', name: 'memory_list', requestId: 'legacy-tool' },
+      { type: 'usage_record', id: 'legacy-usage', providerId: 'custom', modelId: 'model', inputTokens: 1, outputTokens: 2 },
+      { type: 'client_tool', userId: 'user-a', name: 'memory_get', requestId: 'current-tool' },
+      { type: 'done', fullText: 'Workspace updates complete.' },
+    ]);
+    const workspace = events.filter(event => event.type === 'client_tool' || event.type === 'usage_record');
+    expect(workspace).toHaveLength(3);
+    expect(workspace.every(event => event.userId === 'user-a')).toBe(true);
+  });
+  it('drops workspace events explicitly owned by a different account', async () => {
+    const events = await readEvents([
+      { type: 'client_tool', userId: 'other-user', name: 'memory_set', requestId: 'wrong-tool' },
+      { type: 'usage_record', userId: 'other-user', id: 'wrong-usage', inputTokens: 1, outputTokens: 2 },
+      { type: 'done', fullText: 'Workspace updates complete.' },
+    ]);
+    expect(events.some(event => event.type === 'client_tool' || event.type === 'usage_record')).toBe(false);
+    expect(events.some(event => event.action === 'Waiting for your approval')).toBe(false);
+  });
   it('preserves a mind map as a fenced diagram and suppresses unrelated media', async () => {
     const content = '```mermaid\nmindmap\n  root((Machine learning))\n    Supervised learning\n      Classification\n    Unsupervised learning\n      Clustering\n```';
     const events = await readEvents([{ type: 'media', images: [{ url: 'https://example.com/unrelated.png' }] }, { type: 'text_delta', content }, { type: 'done', fullText: content }], 'make a mind map about machine learning');

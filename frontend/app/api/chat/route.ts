@@ -21,9 +21,12 @@ import { extractToolProtocol, requestsToolExample } from '@void/shared/tool-prot
 import { presentationDelivery, requestedFileTools, fileGenerationDirective } from '@void/shared/file-intent.mjs';
 import { loadVoiceConfig } from '@/lib/ai/voice-server';
 import { executionWithPrimary, type ExecutionConfig } from '@void/shared/execution-config.mjs';
+import { compilePersonalization } from '@void/shared/personalization.mjs';
+import { loadPersonalization } from '@/lib/ai/personalization';
 
 type AgentStreamEvent = {
   type: string;
+  userId?: string;
   content?: string;
   name?: string;
   args?: Record<string, unknown>;
@@ -124,6 +127,9 @@ export async function POST(req: NextRequest) {
           try { controller.enqueue(encoder.encode(": keep-alive\n\n")); } catch {}
         }, 15_000);
         const body = await req.json();
+        // Load only the verified owner's saved setup; a request body cannot
+        // impersonate someone else's persona or replace saved instructions.
+        const personalizationInstructions = byok ? compilePersonalization(await loadPersonalization(byok.userId)) : '';
         const { messages, mode, model, reasoningEffort: requestedReasoningEffort, attachments = [], conversationId, isWebSearch, isVoice } = body;
         if (byok && isVoice) {
           const voice = await loadVoiceConfig(byok.userId);
@@ -192,6 +198,7 @@ export async function POST(req: NextRequest) {
             message: latestMessage,
             conversationContext,
             topicContext,
+            personalizationInstructions: personalizationInstructions || undefined,
             artifactInstructions: fileTools.length ? fileGenerationDirective(fileTools) : isVoice
               ? `${VOICE_GENERATION_DIRECTIVE}${normalizeSpeechLanguage(body.voiceLanguage) ? `\nCurrent spoken language: ${normalizeSpeechLanguage(body.voiceLanguage)}. Preserve it through short acknowledgements, while honoring an explicit language change in the latest request.` : ''}`
               : reportArtifactRequest
@@ -308,7 +315,11 @@ export async function POST(req: NextRequest) {
                 sendEvent(data);
               }
               else if (data.type === 'client_tool' || data.type === 'usage_record') {
-                sendEvent({ ...data, conversationId });
+                // Bind late workspace events to the account that opened this
+                // authenticated stream, including older backend events lacking
+                // an owner. Never relabel an explicitly different owner.
+                if (!byok?.userId || data.userId !== undefined && data.userId !== byok.userId) continue;
+                sendEvent({ ...data, userId: byok.userId, conversationId });
                 if (data.type === 'client_tool') sendEvent({ type: 'status', action: ['generate_document', 'generate_presentation', 'generate_spreadsheet', 'generate_pdf', 'file_write', 'memory_get', 'memory_list', 'usage_tracker'].includes(data.name || '') ? toolProgress(data.name || '', data.args || {}).action : 'Waiting for your approval', query: toolProgress(data.name || '', data.args || {}).query || progressTarget(data.name?.replace(/_/g, ' ')) });
               }
               else if (data.type === 'thinking') {

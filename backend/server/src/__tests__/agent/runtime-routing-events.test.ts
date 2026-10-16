@@ -33,6 +33,17 @@ describe('actual runtime routing events', () => {
     expect(events.filter(event => event.type === 'model_runtime').map(event => event.modelId)).toEqual([primary.modelId, backup.modelId]);
     expect(events).toContainEqual(expect.objectContaining({ type: 'done', fullText: 'Answer from the working backup.', uiName: backup.displayName, connectedModelId: backup.id }));
     expect(events.findIndex(event => event.type === 'model_route')).toBeLessThan(events.findIndex(event => event.type === 'text_delta'));
+    expect(events.filter(event => event.type === 'usage_record')).toEqual([expect.objectContaining({ userId: 'fallback-fixture', modelId: backup.modelId })]);
+  });
+  it('keeps usage ownership with each initiating account while model completions overlap', async () => {
+    vi.mocked(resolveProvider).mockReturnValue(scriptedProvider('unused-failure'));
+    const records = await Promise.all(['account-a', 'account-b'].map(async userId => {
+      const primary = model(`${userId}-primary`); const events: AgentEvent[] = [];
+      await withByokContext({ userId, mode: 'AUTO', models: [primary], fallbackEnabled: false }, () => runAgentLoop({ message: 'Say hello.', mode: 'normal', searchMode: 'off', onEvent: event => events.push(event) }));
+      return events.filter(event => event.type === 'usage_record');
+    }));
+    expect(records[0]).toEqual([expect.objectContaining({ userId: 'account-a', modelId: 'account-a-primary' })]);
+    expect(records[1]).toEqual([expect.objectContaining({ userId: 'account-b', modelId: 'account-b-primary' })]);
   });
 
   it('reports unavailable primary and no routing models instead of using another catalog model', async () => {

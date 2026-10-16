@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { compactProgressLabel, compactProgressTrace, progressLogForEvent, progressLabel } from '../lib/chat-progress';
+import { compactProgressLabel, compactProgressTrace, progressActivity, progressLogForEvent, progressLabel } from '../lib/chat-progress';
 import { visibleProgressLogs, extractThinkAndDisplayContent } from '../components/ChatInterface.helpers';
 import { toolProgress, progressTarget } from '@void/shared/task-progress.mjs';
 
@@ -16,7 +16,7 @@ describe('task progress labels', () => {
       progressLogForEvent({ ...identity, type: 'agent_result', status: 'ok', uiName: 'VOID managed' }),
       progressLogForEvent({ ...identity, type: 'agent_status', status: 'completed', label: 'Primary completed' }),
       progressLogForEvent({ agentId: 'chief', role: 'custom', roleLabel: 'Chief', type: 'model_runtime', uiName: 'Qwen 72B', target: 'Review all the assigned requirements and write a comprehensive assessment.' })];
-    expect(compactProgressTrace(logs)).toEqual(['Primary · VOID managed — Coordinated', 'Chief · Qwen 72B — Working']);
+    expect(compactProgressTrace(logs)).toEqual(['Primary — Orchestrated', 'Chief · Qwen 72B — Working']);
   });
   it('keeps concise failure and fallback details without repeating the failed role row', () => {
     const identity = { agentId: 'verify', role: 'fact_checker', roleLabel: 'Fact checker', uiName: 'openai/gpt-oss-20b' };
@@ -28,7 +28,7 @@ describe('task progress labels', () => {
     expect(compactProgressLabel({ logs })).toBe('Fact checker · GPT-OSS 20B unavailable · No backups');
     expect(logs[1].action).toBe(message);
     const fallback = progressLogForEvent({ ...identity, type: 'model_route', state: 'fallback', fromModel: 'openai/gpt-oss-20b', toModel: 'Llama 70B', message: 'Fact checker (openai/gpt-oss-20b) is unavailable; routing to Llama 70B.' });
-    expect(compactProgressLabel({ logs: [fallback] })).toBe('Fact checker · GPT-OSS 20B unavailable → Llama 70B');
+    expect(compactProgressLabel({ logs: [fallback] })).toBe('Routing · Fact checker · GPT-OSS 20B unavailable → Llama 70B');
     expect(compactProgressTrace([logs[0], fallback])).toEqual(['Fact checker · GPT-OSS 20B unavailable → Llama 70B']);
     const finished = progressLogForEvent({ ...identity, uiName: 'Llama 70B', type: 'agent_result', status: 'ok' });
     expect(compactProgressTrace([logs[0], fallback, finished])).toEqual(['Fact checker · GPT-OSS 20B → Llama 70B — Checked facts']);
@@ -115,6 +115,96 @@ describe('task progress labels', () => {
     expect(progressLabel({ logs: [toolProgress('calculator', { expression: '2+2' })] })).toBe('Calculating 2+2');
     expect(progressLabel({ logs: [toolProgress('currency_convert', { amount: 100, from: 'USD', to: 'INR' })] })).toBe('Converting currencies: 100 USD → INR');
     expect(progressLabel({ logs: [toolProgress('conversation_search', { query: 'my earlier budget' })] })).toBe('Searching your conversation: my earlier budget');
+  });
+});
+
+describe('dynamic loader activity', () => {
+  it('uses a globe only for live web operations, never request or query wording', () => {
+    expect(progressActivity({ prompt: 'Search the web for routing models' }).kind).toBe('thinking');
+    expect(progressActivity({ logs: [toolProgress('calculator', { expression: 'Searching the web' })] }).kind).toBe('thinking');
+    expect(progressActivity({ logs: [toolProgress('conversation_search', { query: 'Searching the news' })] }).kind).toBe('thinking');
+    const search = toolProgress('web_search', { query: 'model orchestration' });
+    expect(progressActivity({ logs: [search] }).kind).toBe('search');
+    const namedSearch = progressLogForEvent({ type: 'agent_status', role: 'researcher', operation: 'Searching the web', target: 'model orchestration' });
+    expect(compactProgressLabel({ logs: [namedSearch] })).toBe('Researcher — Searching the web');
+    expect(progressActivity({ logs: [namedSearch] }).kind).toBe('search');
+    expect(progressActivity({ logs: [search, toolProgress('web_fetch', { url: 'https://example.com/source' })] }).kind).toBe('search');
+    expect(progressActivity({ logs: [toolProgress('web_search', { query: 'models' }, true)] }).kind).toBe('search');
+    expect(progressActivity({ logs: [search], stage: 'generating' }).kind).toBe('writing');
+    expect(progressActivity({}, 'Searching the web').kind).toBe('search');
+  });
+
+  it('shares role retirement and media completion with the displayed label', () => {
+    const research = progressLogForEvent({ type: 'agent_status', agentId: 'research', role: 'researcher', operation: 'Searching the web', uiName: 'Qwen 72B' });
+    const analyst = progressLogForEvent({ type: 'model_runtime', agentId: 'analyse', role: 'analyst', uiName: 'Claude Sonnet', modelId: 'claude-sonnet' });
+    const logs = [analyst, research, progressLogForEvent({ type: 'agent_status', agentId: 'research', role: 'researcher', status: 'completed', label: 'Research completed' })];
+    expect(progressLabel({ logs })).toBe('Analyst (Claude Sonnet): Analysing');
+    expect(progressActivity({ logs })).toMatchObject({ kind: 'orchestrating', model: 'Claude Sonnet', brand: 'anthropic' });
+    const media = progressLogForEvent({ type: 'media_status', status: 'verifying', label: 'Checking images' });
+    expect(progressActivity({ logs: [media] }).kind).toBe('image');
+    for (const status of ['completed', 'omitted', 'failed']) {
+      expect(progressActivity({ logs: [media, progressLogForEvent({ type: 'media_status', status })] }).kind).toBe('thinking');
+    }
+    expect(progressActivity({ isGeneratingImage: true, logs }).kind).toBe('image');
+    expect(progressActivity({ stage: 'painting' }).kind).toBe('image');
+  });
+
+  it('changes identity on actual role and model handoffs and preserves it for task targets', () => {
+    const runtime = progressLogForEvent({ type: 'model_runtime', agentId: 'research', role: 'researcher', uiName: 'Qwen 72B', modelId: 'qwen-72b' });
+    const before = progressActivity({ logs: [runtime] });
+    const operation = progressLogForEvent({ type: 'agent_status', agentId: 'research', role: 'researcher', operation: 'Analysing', target: 'new target' });
+    expect(progressActivity({ logs: [runtime, operation] })).toEqual(before);
+    const handoff = progressLogForEvent({ type: 'model_runtime', agentId: 'research', role: 'researcher', uiName: 'Gemini Flash', modelId: 'gemini-flash' });
+    const after = progressActivity({ logs: [runtime, handoff] });
+    expect(after).toMatchObject({ kind: 'orchestrating', model: 'Gemini Flash', brand: 'google' });
+    expect(after.key).not.toBe(before.key);
+    expect(progressActivity({ logs: [progressLogForEvent({ type: 'model_runtime', agentId: 'writer', role: 'answer_writer', uiName: 'Qwen 72B', modelId: 'qwen-72b' })], stage: 'generating' }))
+      .toMatchObject({ kind: 'writing', model: 'Qwen 72B', brand: 'qwen' });
+    expect(progressActivity({ logs: [{ ...runtime, agentId: 'another-role' }] }).key).not.toBe(before.key);
+  });
+
+  it('retains fallback and exhausted routing until actual execution resumes', () => {
+    const route = progressLogForEvent({ type: 'model_route', agentId: 'primary', role: 'primary', fromModel: 'GPT-4.1', toModel: 'Llama 70B', state: 'fallback', message: 'Primary (GPT-4.1) is unavailable; routing to Llama 70B.' });
+    expect(progressActivity({ logs: [route], stage: 'generating' })).toMatchObject({ kind: 'routing', model: 'Llama 70B', brand: 'meta' });
+    const runtime = progressLogForEvent({ type: 'model_runtime', agentId: 'primary', role: 'primary', uiName: 'Llama 70B', modelId: 'llama-70b' });
+    expect(progressActivity({ logs: [route, runtime] }).kind).toBe('orchestrating');
+    expect(progressActivity({ logs: [toolProgress('provider_router')] }).kind).toBe('routing');
+    expect(progressActivity({ logs: [toolProgress('calculator', { expression: 'Checking connected models and routing' })] }).kind).toBe('thinking');
+    const exhausted = { ...route, state: 'exhausted', toModel: undefined };
+    expect(progressActivity({ logs: [exhausted, progressLogForEvent({ type: 'agent_status', agentId: 'primary', role: 'primary', status: 'failed' })] }).kind).toBe('routing');
+  });
+
+  it.each([
+    ['openai/gpt-oss-20b', 'openai'], ['Anthropic Claude Sonnet', 'anthropic'], ['Google Gemini Flash', 'google'],
+    ['Qwen 72B', 'qwen'], ['DeepSeek V3', 'deepseek'], ['Meta Llama 70B', 'meta'], ['Mistral Large', 'mistral'],
+    ['Groq model', 'groq'], ['NVIDIA Nemotron', 'nvidia'],
+  ])('infers %s branding from the real runtime model', (uiName, brand) => {
+    const log = progressLogForEvent({ type: 'model_runtime', uiName, modelId: uiName });
+    expect(log.uiName).toBe(uiName);
+    expect(progressActivity({ logs: [log] }).brand).toBe(brand);
+  });
+
+  it('removes managed aliases and UUIDs from display while preserving stored records', () => {
+    const log = progressLogForEvent({ type: 'model_runtime', agentId: 'primary', role: 'primary', uiName: 'VOID managed', modelId: 'qwen-72b' });
+    const stored = { ...log };
+    expect(compactProgressLabel({ logs: [log] })).toBe('Primary · qwen-72b — Orchestrating');
+    expect(progressLabel({ logs: [log] })).toBe('Primary (qwen-72b): Orchestrating the request');
+    expect(progressActivity({ logs: [log] })).toMatchObject({ model: 'qwen-72b', brand: 'qwen' });
+    expect(log).toEqual(stored);
+    const unknown = { ...log, uiName: 'VOID managed backup', modelId: '12345678-1234-1234-1234-123456789abc' };
+    expect(compactProgressLabel({ logs: [unknown] })).toBe('Primary — Orchestrating');
+    expect(progressActivity({ logs: [unknown] }).model).toBeUndefined();
+    expect(progressActivity({ logs: [{ ...unknown, uiName: unknown.modelId }] }).model).toBeUndefined();
+    const synthesis = { ...log, action: 'Primary (VOID managed): Combining findings' };
+    expect(compactProgressLabel({ logs: [synthesis] })).toBe('Primary · qwen-72b — Synthesizing');
+    expect(synthesis.action).toBe('Primary (VOID managed): Combining findings');
+    const route = { ...log, kind: 'routing', state: 'fallback', fromModel: 'VOID managed', toModel: 'VOID managed backup', action: 'Primary (VOID managed) is unavailable; routing to VOID managed backup.' };
+    expect(compactProgressLabel({ logs: [route] })).toBe('Primary · qwen-72b unavailable · Routing');
+    expect(route.action).toContain('VOID managed backup');
+    const detailed = progressLogForEvent({ type: 'model_runtime', role: 'primary', uiName: 'VOID managed (openai/gpt-oss-20b)' });
+    expect(compactProgressLabel({ logs: [detailed] })).toBe('Primary · GPT-OSS 20B — Orchestrating');
+    expect(progressLabel({ logs: [detailed] })).toBe('Primary (openai/gpt-oss-20b): Orchestrating the request');
+    expect(progressActivity({ logs: [detailed] })).toMatchObject({ brand: 'openai', model: 'GPT-OSS 20B' });
   });
 });
 

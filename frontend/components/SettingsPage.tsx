@@ -9,6 +9,8 @@ import { supabase } from "@/lib/supabase";
 import { rememberLoginProfile } from "@/lib/login-profile";
 import ProviderSettings from './ProviderSettings';
 import VoidSelect from './ui/VoidSelect';
+import PersonalizationSettings from './PersonalizationSettings';
+import type { PersonalizationConfig } from '@void/shared/personalization.mjs';
 
 import AccountAccessPanel from "./AccountAccessPanel";
 import { ADMIN_EMAIL, getAccountPlan, isAdminEmail } from "@/lib/plans";
@@ -42,6 +44,7 @@ interface SettingsPageProps {
   sessionUsage?: SessionUsage;
   onClearChats?: () => void;
   initialTab?: SettingsTab;
+  preview?: boolean;
 }
 
 
@@ -50,7 +53,7 @@ function CustomSelect({ value, onChange, options, isPro = true }: { value: strin
   return <VoidSelect value={value} aria-label="Setting options" onChange={event => onChange(event.target.value)} className="text-sm" options={options.map(option => ({ value: option.value, label: option.title || option.label, description: option.desc, icon: option.icon || (!isPro && option.isPremium ? <Lock size={12} /> : undefined) }))} />;
 }
 
-export default function SettingsPage({ onClose, sessionUsage, onClearChats, initialTab = "providers" }: SettingsPageProps) {
+export default function SettingsPage({ onClose, sessionUsage, onClearChats, initialTab = "providers", preview = false }: SettingsPageProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab === "models" ? "providers" : initialTab);
   const contentRef = useRef<HTMLDivElement>(null);
   useEffect(() => { contentRef.current?.scrollTo({ top: 0 }); }, [activeTab]);
@@ -59,79 +62,30 @@ export default function SettingsPage({ onClose, sessionUsage, onClearChats, init
   const { theme, toggleTheme } = useTheme();
 
   // Settings States
-  const [systemPrompt, setSystemPrompt] = useState(() => storedSetting("systemPrompt", ""));
+  const [personalization, setPersonalization] = useState<PersonalizationConfig | null>(null);
+  const [personalizationDirty, setPersonalizationDirty] = useState(false);
   const [fontSize, setFontSize] = useState(() => storedSetting("fontSize", "medium"));
   const [messageStyle, setMessageStyle] = useState(() => storedSetting("messageStyle", "classic"));
   const [profileDp, setProfileDp] = useState<string | null>(() => storedSetting("profileDp", "") || null);
-  const [userEmail, setUserEmail] = useState("Loading...");
+  const [userEmail, setUserEmail] = useState(preview ? 'preview@void.local' : "Loading...");
   const [showPlanBenefits, setShowPlanBenefits] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    // Fetch authoritative data from Supabase
-    supabase.auth.getUser().then(async ({ data }) => {
-      if (data.user) {
-        if (data.user.email) setUserEmail(data.user.email);
-        
-        const { data: profile } = await supabase
-          .from('profiles')
-          .select('system_prompt')
-          .eq('id', data.user.id)
-          .single();
-          
-        if (profile) {
-          if (profile.system_prompt) {
-            setSystemPrompt(profile.system_prompt);
-            localStorage.setItem("systemPrompt", profile.system_prompt);
-          }
-        }
-      }
-    });
-  }, []);
+    if (preview) return;
+    let live = true;
+    void supabase.auth.getUser().then(({ data }) => {
+      if (live && data.user?.email) setUserEmail(data.user.email);
+    }).catch(() => {});
+    return () => { live = false; };
+  }, [preview]);
 
-  const [isSavingGeneral, setIsSavingGeneral] = useState(false);
-  const [generalSaved, setGeneralSaved] = useState(false);
-  const [generalSaveNote, setGeneralSaveNote] = useState("");
   const [isSavingDisplay, setIsSavingDisplay] = useState(false);
   const [displaySaved, setDisplaySaved] = useState(false);
-
-  const saveGeneral = async () => {
-    setIsSavingGeneral(true);
-    setGeneralSaved(false);
-    setGeneralSaveNote("");
-    try {
-      localStorage.setItem("systemPrompt", systemPrompt);
-      
-      // Save to Supabase
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user) {
-        const payload: Record<string, unknown> = {
-          id: user.id,
-          email: user.email,
-          full_name: user.user_metadata?.full_name || user.user_metadata?.name || '',
-          system_prompt: systemPrompt
-        };
-        const { error } = await supabase.from('profiles').upsert(payload);
-        if (error) {
-          throw error;
-        }
-      }
-      
-      setGeneralSaved(true);
-      setGeneralSaveNote("Settings saved and applied.");
-      window.dispatchEvent(new CustomEvent("settingsUpdated", { detail: { systemPrompt } }));
-      setTimeout(() => {
-        setGeneralSaved(false);
-        setGeneralSaveNote("");
-      }, 2400);
-    } catch (e) {
-      console.error(e);
-      setGeneralSaveNote("Saved on this device, but cloud sync failed.");
-      window.dispatchEvent(new CustomEvent("settingsUpdated", { detail: { systemPrompt } }));
-    } finally {
-      setIsSavingGeneral(false);
-    }
+  const closeSettings = () => {
+    if (personalizationDirty && !window.confirm('Discard unsaved personalization changes?')) return;
+    onClose();
   };
 
   const saveDisplay = () => {
@@ -154,7 +108,7 @@ export default function SettingsPage({ onClose, sessionUsage, onClearChats, init
     const data = {
       timestamp: new Date().toISOString(),
       usage: sessionUsage,
-      settings: { systemPrompt, fontSize, messageStyle }
+      settings: { personalization, fontSize, messageStyle }
     };
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
@@ -195,7 +149,7 @@ export default function SettingsPage({ onClose, sessionUsage, onClearChats, init
   };
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: typeof Sliders }> = [
-    { id: "general", label: "General", icon: Sliders },
+    { id: "general", label: "Personalization", icon: Sliders },
     { id: "providers", label: "AI Providers", icon: Network },
     { id: "orchestration", label: "Orchestration", icon: Workflow },
     { id: "routing", label: "Routing", icon: Route },
@@ -221,7 +175,7 @@ export default function SettingsPage({ onClose, sessionUsage, onClearChats, init
       >
         {/* Desktop Close Button */}
         <button 
-          onClick={onClose}
+          onClick={closeSettings}
           className="hidden sm:block absolute top-6 right-6 p-2 text-gray-500 hover:text-gray-900 dark:hover:text-white bg-gray-100 hover:bg-gray-200 dark:bg-[#2A2A2A] dark:hover:bg-[#333] rounded-full transition-colors z-20"
           title="Close Settings"
         >
@@ -239,7 +193,7 @@ export default function SettingsPage({ onClose, sessionUsage, onClearChats, init
             <ChevronRight size={14} className="opacity-60" />
           </button>
           <button
-            onClick={onClose}
+            onClick={closeSettings}
             className="p-1.5 text-gray-500 hover:text-gray-900 dark:hover:text-white bg-gray-200/60 dark:bg-[#2A2A2A] rounded-full transition-colors"
             title="Close Settings"
           >
@@ -333,50 +287,16 @@ export default function SettingsPage({ onClose, sessionUsage, onClearChats, init
           <div hidden={!['providers', 'orchestration', 'routing'].includes(activeTab)}>
             <ProviderSettings view={activeTab === 'orchestration' || activeTab === 'routing' ? activeTab : 'providers'} onConnect={() => setActiveTab('providers')} />
           </div>
+          <div hidden={activeTab !== 'general'} className="mx-auto max-w-3xl space-y-8">
+            <PersonalizationSettings preview={preview} onSaved={setPersonalization} onDirty={setPersonalizationDirty} />
+            <section className="rounded-2xl border border-black/10 p-5 dark:border-white/10">
+              <h4 className="flex items-center gap-2 text-sm font-semibold"><Trash2 size={15} />Chat data</h4>
+              <p className="mb-4 mt-2 text-xs leading-relaxed text-neutral-500 dark:text-neutral-400">Permanently delete your chat history and folders.</p>
+              <button onClick={handleClearChats} className="rounded-xl border border-black/15 px-4 py-2.5 text-xs font-medium hover:bg-neutral-50 dark:border-white/15 dark:hover:bg-white/5">Clear all chats</button>
+            </section>
+          </div>
           <AnimatePresence mode="wait">
             
-            {/* GENERAL TAB */}
-            {activeTab === "general" && (
-              <motion.div key="general" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="max-w-3xl mx-auto space-y-8">
-                <div>
-                  <h3 className="text-3xl font-bold text-gray-900 dark:text-white tracking-tight mb-2">General Settings</h3>
-                  <p className="text-gray-500 text-sm">Customize how the AI behaves and manages your data.</p>
-                </div>
-                
-                <div className="space-y-6 bg-gray-50 dark:bg-[#1A1A1A] p-6 rounded-xl border border-gray-200 dark:border-[#2A2A2A]">
-                  <div>
-                    <label className="block text-sm font-semibold text-gray-900 dark:text-white mb-2">Custom Instructions (System Prompt)</label>
-                    <textarea 
-                      value={systemPrompt}
-                      onChange={(e) => setSystemPrompt(e.target.value)}
-                      placeholder="e.g. Always reply in Markdown. You are a helpful expert..."
-                      rows={4}
-                      className="w-full bg-white dark:bg-[#222] border border-gray-300 dark:border-[#333] text-gray-900 dark:text-white rounded-lg px-4 py-3 focus:outline-none focus:border-gray-500 transition-colors resize-none"
-                    />
-                    <p className="text-xs text-gray-500 mt-2">These instructions are passed to the model on every new chat.</p>
-                  </div>
-
-                  <div className="flex flex-col items-end gap-2 pt-2">
-                    <button onClick={saveGeneral} disabled={isSavingGeneral} className="flex items-center gap-2 bg-gray-900 hover:bg-black dark:bg-white dark:hover:bg-gray-200 text-white dark:text-black px-5 py-2.5 rounded-lg font-medium transition-colors disabled:opacity-50">
-                      {generalSaved ? <CheckCircle2 size={16} /> : <Save size={16} />}
-                      {isSavingGeneral ? "Saving..." : generalSaved ? "Saved!" : "Save Changes"}
-                    </button>
-                    {generalSaveNote && <p role="status" className="text-xs text-gray-500 dark:text-gray-400">{generalSaveNote}</p>}
-                  </div>
-                </div>
-
-                <div className="bg-white dark:bg-[#1A1A1A] p-6 rounded-xl border border-red-200 dark:border-red-900/30">
-                  <h4 className="text-lg font-bold text-red-600 dark:text-red-500 mb-2 flex items-center gap-2">
-                    <Trash2 size={18} /> Danger Zone
-                  </h4>
-                  <p className="text-sm text-gray-600 dark:text-gray-400 mb-4">Permanently delete all your chat history and folders.</p>
-                  <button onClick={handleClearChats} className="bg-red-600 hover:bg-red-700 text-white px-5 py-2.5 rounded-lg font-medium transition-colors">
-                    Clear All Chats
-                  </button>
-                </div>
-              </motion.div>
-            )}
-
             {/* DISPLAY TAB */}
             {activeTab === "display" && (
               <motion.div key="display" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="max-w-3xl mx-auto space-y-8">

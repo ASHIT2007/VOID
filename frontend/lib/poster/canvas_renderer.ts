@@ -1,4 +1,7 @@
+import { privateDirectory } from '@/lib/private-storage';
 import fs from "fs";
+import { randomUUID } from "node:crypto";
+import sharp from "sharp";
 import path from "path";
 import { PosterLayoutJSON, LayoutSection } from "./llm_router";
 
@@ -36,14 +39,6 @@ function wrapText(value: string, maxChars: number, maxLines = 8): string[] {
 function textBlock(lines: string[], x: number, y: number, options: { size: number; color: string; weight?: number; lineHeight?: number; family?: string; anchor?: string }) {
   const lineHeight = options.lineHeight || options.size * 1.35;
   return lines.map((line, index) => `<text x="${x}" y="${y + index * lineHeight}" fill="${options.color}" font-family="${options.family || "Arial, sans-serif"}" font-size="${options.size}" font-weight="${options.weight || 400}" text-anchor="${options.anchor || "start"}">${escapeXml(line)}</text>`).join("\n");
-}
-
-function imageUrl(layout: PosterLayoutJSON) {
-  if (!layout.imagePrompt || layout.visualRole === "none" || layout.visualRole === "typography" || layout.visualRole === "timeline") return null;
-  let hash = 0;
-  for (let index = 0; index < layout.imagePrompt.length; index += 1) hash = ((hash << 5) - hash + layout.imagePrompt.charCodeAt(index)) | 0;
-  const prompt = `${layout.imagePrompt}, exact subject, editorial art direction, no text, no watermark, no generic stock image`;
-  return `https://image.pollinations.ai/prompt/${encodeURIComponent(prompt)}?width=1000&height=1200&nologo=true&model=flux&seed=${Math.abs(hash)}`;
 }
 
 function renderMetrics(section: LayoutSection, x: number, y: number, width: number, layout: PosterLayoutJSON) {
@@ -302,36 +297,29 @@ export function renderPosterSvg(layout: PosterLayoutJSON, width = 1200, height =
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}"><defs><clipPath id="visualClip"><rect width="${width * 0.38}" height="${height}"/></clipPath></defs>${content}</svg>`;
 }
 
-export async function renderPosterAsset(layout: PosterLayoutJSON, media?: PosterMediaAsset | PosterMediaAsset[]): Promise<RenderResult> {
+export async function renderPosterAsset(layout: PosterLayoutJSON, media: PosterMediaAsset | PosterMediaAsset[] | undefined, userId: string): Promise<RenderResult> {
   const width = 1200;
   const height = 1697;
   const svg = renderPosterSvg(layout, width, height, media);
 
-  const outputDir = path.join(process.cwd(), "public", "generated_posters");
+  const outputDir = privateDirectory('posters', userId);
   fs.mkdirSync(outputDir, { recursive: true });
-  const timestamp = Date.now();
-  const svgPath = path.join(outputDir, `poster_${timestamp}.svg`);
-  const pdfPath = path.join(outputDir, `poster_${timestamp}.pdf`);
-  fs.writeFileSync(svgPath, svg, "utf8");
-
+  const id = `poster_${randomUUID()}`;
+  const pngPath = path.join(outputDir, `${id}.png`);
+  const pdfPath = path.join(outputDir, `${id}.pdf`);
+  // Render the same complete design for preview and PDF. The former PDF exporter
+  // dropped charts, images and every section after the first five.
+  const { data: png, info } = await sharp(Buffer.from(svg)).png().toBuffer({ resolveWithObject: true });
+  fs.writeFileSync(pngPath, png);
   const { jsPDF } = await import("jspdf");
   const doc = new jsPDF({ orientation: "portrait", unit: "pt", format: "a4" });
-  const palette = layout.palette;
-  const background = (() => { const value = palette.background.replace("#", ""); return [parseInt(value.slice(0, 2), 16), parseInt(value.slice(2, 4), 16), parseInt(value.slice(4, 6), 16)] as [number, number, number]; })();
-  const primary = (() => { const value = palette.primary.replace("#", ""); return [parseInt(value.slice(0, 2), 16), parseInt(value.slice(2, 4), 16), parseInt(value.slice(4, 6), 16)] as [number, number, number]; })();
-  doc.setFillColor(...background); doc.rect(0, 0, 595, 842, "F");
-  doc.setFillColor(...primary); doc.rect(0, 0, 595, 145, "F");
-  doc.setTextColor(255, 255, 255); doc.setFont("helvetica", "bold"); doc.setFontSize(24); doc.text(doc.splitTextToSize(layout.title, 500), 40, 55);
-  if (layout.subtitle) { doc.setFont("helvetica", "normal"); doc.setFontSize(10); doc.text(doc.splitTextToSize(layout.subtitle, 500), 40, 110); }
-  let y = 180;
-  layout.sections.slice(0, 5).forEach((section) => {
-    if (y > 760) return;
-    doc.setTextColor(...primary); doc.setFont("helvetica", "bold"); doc.setFontSize(13); doc.text(section.title, 40, y); y += 18;
-    doc.setTextColor(45, 45, 45); doc.setFont("helvetica", "normal"); doc.setFontSize(9);
-    const lines = [section.bodyText, ...(section.bullets || [])].filter(Boolean).flatMap((item) => doc.splitTextToSize(String(item), 500)).slice(0, 12);
-    doc.text(lines, 40, y); y += lines.length * 12 + 26;
-  });
+  const pageWidth = 595.28, pageHeight = 841.89;
+  const renderedHeight = info.height * pageWidth / info.width;
+  const pages = Math.ceil(renderedHeight / pageHeight);
+  for (let page = 0; page < pages; page++) {
+    if (page) doc.addPage();
+    doc.addImage(png, 'PNG', 0, -page * pageHeight, pageWidth, renderedHeight, id, 'FAST');
+  }
   fs.writeFileSync(pdfPath, Buffer.from(doc.output("arraybuffer")));
-
-  return { pngPath: svgPath, pdfPath, pngUrl: `/generated_posters/poster_${timestamp}.svg`, pdfUrl: `/generated_posters/poster_${timestamp}.pdf` };
+  return { pngPath, pdfPath, pngUrl: `/api/poster/asset/${id}.png`, pdfUrl: `/api/poster/asset/${id}.pdf` };
 }

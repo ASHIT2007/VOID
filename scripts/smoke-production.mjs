@@ -88,17 +88,33 @@ try {
   assert.equal(sandbox.status, 200); assert.match(sandbox.headers.get('content-security-policy') || '', /default-src 'none'/);
   assert.match(await sandbox.text(), new RegExp(`127\\.0\\.0\\.1:${frontendPort}/sandbox-runtime`));
   assert.equal((await fetch(`${front}/dev-workspace-preview`, { headers: auth })).status, 404);
+  assert.equal((await fetch(`${front}/dev-tool-check`, { headers: auth })).status, 404);
+  for (const route of ['/generated_posters/retired.svg', '/GENERATED_POSTERS/retired.svg', '/%67enerated_posters/retired.svg', '/_next/image?url=%2Fgenerated_posters%2Fretired.svg&w=640&q=75']) {
+    assert.equal((await fetch(front + route, { headers: auth })).status, 410);
+  }
+  for (const file of ['three.module.js', 'three.core.js']) {
+    const module = await fetch(`${front}/api/preview-runtime/build/${file}`, { headers: auth });
+    assert.equal(module.status, 200); assert.match(module.headers.get('content-type') || '', /javascript/);
+    assert.ok((await module.text()).length > 1000);
+  }
   const form = new FormData(); form.append('file', new Blob(['private smoke file'], { type: 'text/plain' }), 'smoke.txt');
-  const upload = await fetch(`${front}/api/attachments`, { method: 'POST', headers: auth, body: form });
+  // The shared deployment password cannot impersonate a signed-in account.
+  const deniedUpload = await fetch(`${front}/api/attachments`, { method: 'POST', headers: auth, body: form });
+  assert.equal(deniedUpload.status, 401);
+  const ownerHeaders = { 'x-void-internal-key': env.VOID_INTERNAL_KEY, 'x-void-user-id': 'smoke-owner' };
+  const upload = await fetch(`${back}/api/attachments`, { method: 'POST', headers: ownerHeaders, body: form });
   assert.equal(upload.status, 200);
   assert.equal(upload.headers.has('x-void-internal-key'), false);
   const { url } = await upload.json();
   assert.equal((await fetch(front + url)).status, 401);
-  const download = await fetch(front + url, { headers: auth });
+  assert.equal((await fetch(front + url, { headers: auth })).status, 401);
+  assert.equal((await fetch(back + url, { headers: { ...ownerHeaders, 'x-void-user-id': 'smoke-other' } })).status, 404);
+  const download = await fetch(back + url, { headers: ownerHeaders });
   assert.equal(download.status, 200);
+  assert.equal(download.headers.get('cache-control'), 'private, no-store');
   assert.equal(await download.text(), 'private smoke file');
   assert.equal((await fetch(`${front}/api/image-proxy?url=http://127.0.0.1`, { headers: auth })).status, 400);
-  console.log('Production smoke passed: custom PORT supervision and backend restart, no SQLite key pool, retired API removal, frontend/backend access, same-port voice ticket rejection, authenticated upload/download, secret-header redaction, and private-network image rejection.');
+  console.log('Production smoke passed: custom PORT supervision and backend restart, no SQLite key pool, retired API removal, frontend/backend access, same-port voice ticket rejection, account-bound backend upload/download, frontend account-auth enforcement, cross-account denial, secret-header redaction, and private-network image rejection.');
   console.log('Only temporary test data was written. No provider or hosted database calls were made by the smoke checks.');
 } finally {
   for (const child of children) {

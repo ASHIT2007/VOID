@@ -1,6 +1,7 @@
 "use client";
 
 import VoidSelect from './ui/VoidSelect';
+import VoidMenu from './ui/VoidMenu';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Brain, ChevronDown, Ellipsis, Plus, RefreshCw, SlidersHorizontal, Sparkles, Star, X, Zap } from 'lucide-react';
@@ -128,7 +129,7 @@ export default function ProviderSettings({ view = 'providers', onConnect }: { vi
   const [replacing, setReplacing] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
-  const [menuDirection, setMenuDirection] = useState<'down' | 'up'>('down');
+  const menuAnchor = useRef<HTMLButtonElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [notice, setNotice] = useState('');
   const [isAdding, setIsAdding] = useState(false);
@@ -505,13 +506,13 @@ export default function ProviderSettings({ view = 'providers', onConnect }: { vi
                         aria-label={`${connection.display_name} options`}
                         title="Provider options"
                         aria-expanded={isMenuOpen}
+                        aria-haspopup="menu"
+                        aria-controls={isMenuOpen ? `provider-${connection.id}-menu` : undefined}
                         onClick={(e) => {
                           if (isMenuOpen) {
                             setMenu(null);
                           } else {
-                            const rect = e.currentTarget.getBoundingClientRect();
-                            const spaceBelow = window.innerHeight - rect.bottom;
-                            setMenuDirection(spaceBelow < 180 ? 'up' : 'down');
+                            menuAnchor.current = e.currentTarget;
                             setMenu(connection.id);
                           }
                         }}
@@ -520,53 +521,33 @@ export default function ProviderSettings({ view = 'providers', onConnect }: { vi
                         <Ellipsis size={14} />
                       </button>
 
-                      {/* Dropdown Menu */}
-                      <AnimatePresence>
-                        {isMenuOpen && (
-                          <>
-                            {/* Click outside backdrop */}
-                            <div
-                              className="fixed inset-0 z-40 cursor-default"
-                              onClick={() => setMenu(null)}
-                            />
-                            <motion.div
-                              initial={{ opacity: 0, scale: 0.95, y: menuDirection === 'up' ? 4 : -4 }}
-                              animate={{ opacity: 1, scale: 1, y: 0 }}
-                              exit={{ opacity: 0, scale: 0.95, y: menuDirection === 'up' ? 4 : -4 }}
-                              transition={{ duration: 0.12 }}
-                              className={`void-menu void-menu-dark absolute right-0 z-50 w-44 rounded-xl border border-white/[0.1] bg-[#181818] p-1 shadow-2xl backdrop-blur-xl ${
-                                menuDirection === 'up' ? 'bottom-full mb-1.5' : 'top-full mt-1.5'
-                              }`}
-                            >
-                              <button
+                      <VoidMenu open={isMenuOpen} anchorRef={menuAnchor} onClose={() => setMenu(null)} id={`provider-${connection.id}-menu`} label={`${connection.display_name} actions`} theme="dark">
+                              <button type="button" role="menuitem" tabIndex={-1}
                                 onClick={() => { setMenu(null); perform(connection.id, 'test'); }}
-                                className="w-full rounded-lg px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
+                                className="void-menu-option w-full rounded-lg px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
                               >
                                 Test Connection
                               </button>
-                              <button
+                              <button type="button" role="menuitem" tabIndex={-1}
                                 onClick={() => { setMenu(null); perform(connection.id, 'refresh'); }}
-                                className="w-full rounded-lg px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
+                                className="void-menu-option w-full rounded-lg px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
                               >
                                 Refresh Models
                               </button>
-                              <button
+                              <button type="button" role="menuitem" tabIndex={-1}
                                 onClick={() => { setMenu(null); setReplacing(connection.id); }}
-                                className="w-full rounded-lg px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
+                                className="void-menu-option w-full rounded-lg px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
                               >
                                 Update Key
                               </button>
                               <div className="my-1 border-t border-white/[0.06]" />
-                              <button
+                              <button type="button" role="menuitem" tabIndex={-1}
                                 onClick={() => { setMenu(null); remove(connection); }}
-                                className="w-full rounded-lg px-3 py-1.5 text-left text-xs text-neutral-400 hover:bg-white/10 transition-colors"
+                                className="void-menu-option w-full rounded-lg px-3 py-1.5 text-left text-xs text-neutral-400 hover:bg-white/10 transition-colors"
                               >
                                 Disconnect
                               </button>
-                            </motion.div>
-                          </>
-                        )}
-                      </AnimatePresence>
+                      </VoidMenu>
                     </div>
                   </div>
                 </div>
@@ -732,7 +713,7 @@ export default function ProviderSettings({ view = 'providers', onConnect }: { vi
               </div>
 
               <div className="grid gap-2 sm:grid-cols-2">
-                <VoidSelect
+                <VoidSelect theme="dark"
                   aria-label="New provider"
                   value={providerId}
                   onChange={e => setProviderId(e.target.value)}

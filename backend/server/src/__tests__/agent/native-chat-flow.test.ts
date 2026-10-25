@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 const mock = vi.hoisted(() => ({ stream: vi.fn() }));
 vi.mock('../../services/router.js', () => ({ routeRequest: () => ({ provider: { streamChatCompletion: mock.stream }, apiKey: 'test-only', modelId: 'test-model', platform: 'custom', keyId: 1, modelDbId: 1, displayName: 'Test model', supportsTools: true, remainingTpmTokens: null, remainingTpdTokens: null }), recordKeySuccess: vi.fn(), recordKeyUnavailable: vi.fn(), recordModelUnavailable: vi.fn(), recordRateLimitHit: vi.fn(), recordSuccess: vi.fn() }));
 vi.mock('../../services/ratelimit.js', () => ({ recordRequest: vi.fn(), recordTokens: vi.fn(), setCooldown: vi.fn(), getCooldownDurationForLimit: () => 1, PAYMENT_REQUIRED_COOLDOWN_MS: 1 }));
@@ -12,6 +12,10 @@ import { inspectionAnswer } from '../../agent/workspace-inspection.js';
 import { createExecutionPlan } from '../../agent/task-planner.js';
 import { classifyMediaIntent } from '../../agent/media-orchestrator.js';
 import { workspaceInspectionTools } from '@void/shared/chat-intent.mjs';
+import { validateDiagramSyntax } from '../../agent/diagram-validation.js';
+// Warm the real parser once; its cold WASM/DOM imports can exceed an individual
+// request test's deadline on a busy Windows build machine.
+beforeAll(async () => { expect(await validateDiagramSyntax('flowchart TD\nA-->B')).toBeNull(); }, 60_000);
 const flow = 'Enter your credentials, validate them, and open the dashboard only when validation succeeds. Otherwise, retry.\n\n```mermaid\nflowchart TD\n  A["Start"] --> B["Enter username and password"]\n  B --> C{"Valid credentials?"}\n  C -->|Yes| D["Dashboard"]\n  C -->|No| B\n```';
 const mind = 'Study supervised, unsupervised and reinforcement learning separately. Practice one small project for each approach.\n\n```mermaid\nmindmap\n  root((Machine learning))\n    Supervised learning\n      Classification\n      Regression\n    Unsupervised learning\n      Clustering\n    Reinforcement learning\n      Rewards\n```';
 async function* text(content: string) { yield { id: 'test', choices: [{ index: 0, delta: { content }, finish_reason: null }] }; yield { id: 'test', choices: [{ index: 0, delta: {}, finish_reason: 'stop' }] }; }

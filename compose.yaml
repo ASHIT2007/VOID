@@ -16,6 +16,7 @@ services:
       BACKEND_PORT: "3001"
       BACKEND_URL: http://127.0.0.1:3001
       FRONTEND_URL: http://127.0.0.1:3000
+      VOID_STORAGE_DIR: /app/data
       ENCRYPTION_KEY: ${ENCRYPTION_KEY:?Set a 64-character hex ENCRYPTION_KEY in .env}
       VOID_ACCESS_USER: ${VOID_ACCESS_USER:?Set the private deployment username}
       VOID_ACCESS_PASSWORD: ${VOID_ACCESS_PASSWORD:?Set a random password of at least 24 characters}

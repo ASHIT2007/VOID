@@ -36,12 +36,23 @@ body {
   --void-menu-text: #262626;
   --void-menu-hover: rgba(0, 0, 0, .05);
 }
-.dark, .void-menu-dark {
+.dark, .void-menu-dark, .void-select-dark {
   --void-menu-bg: rgba(30, 30, 30, .94);
   --void-menu-border: rgba(255, 255, 255, .12);
   --void-menu-text: #e5e5e5;
   --void-menu-hover: rgba(255, 255, 255, .07);
 }
+.void-select-light {
+  --void-menu-bg: rgba(250, 250, 250, .98);
+  --void-menu-border: rgba(0, 0, 0, .12);
+  --void-menu-text: #262626;
+  --void-menu-hover: rgba(0, 0, 0, .06);
+  color-scheme: light;
+}
+.void-select-dark { color-scheme: dark; }
+.void-select-menu { scrollbar-width: thin; scrollbar-color: #737373 transparent; scroll-padding: 6px; }
+.void-menu-option[data-active="true"] { background: var(--void-menu-hover); }
+.void-menu-option:disabled:hover { background: transparent; }
 .void-menu, [role="menu"], [role="listbox"] {
   border-radius: 16px !important;
   border: 1px solid var(--void-menu-border) !important;
@@ -69,8 +80,8 @@ body {
 }
 .void-select-trigger:hover { border-color: #737373 !important; }
 .void-select-trigger:focus-visible { box-shadow: 0 0 0 2px #737373; }
-.void-select-trigger:disabled { cursor: default; opacity: .4; }
-.void-menu-option { transition: background .15s; outline: none; }
+.void-select-trigger:disabled { cursor: not-allowed; opacity: .45; }
+.void-menu-option { min-height: 40px; transition: background .15s; outline: none; }
 .void-menu-option:hover, .void-menu-option:focus-visible,
 .void-menu-option[aria-selected="true"] { background: var(--void-menu-hover); }
 .void-menu button:not(:disabled):hover { background-color: var(--void-menu-hover); }

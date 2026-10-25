@@ -1,4 +1,5 @@
 "use client";
+import { syncMediaSession } from '@/lib/media-session';
 
 import React, { useEffect, useState, useRef } from "react";
 import ChatInterface from "@/components/ChatInterface";
@@ -10,7 +11,7 @@ import { uploadAttachment } from "@/lib/attachment-upload";
 import { supabase } from "@/lib/supabase";
 import type { Session } from "@supabase/supabase-js";
 
-export function extractFirstName(rawNameOrEmail?: string | null): string {
+function extractFirstName(rawNameOrEmail?: string | null): string {
   if (!rawNameOrEmail || typeof rawNameOrEmail !== "string") return "User";
   let name = rawNameOrEmail.trim();
   if (!name) return "User";
@@ -30,7 +31,7 @@ async function persistEmbeddedGeneratedImages(content: string): Promise<string> 
     try {
       const response = await fetch("/api/generated-image/legacy", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
+        headers: { "Content-Type": "application/json", 'x-void-user-token': (await supabase.auth.getSession()).data.session?.access_token || '' },
         body: JSON.stringify({ dataUrl }),
       });
       if (!response.ok) return;
@@ -77,8 +78,26 @@ async function persistLegacyAttachmentPayloads(content: string): Promise<string>
   }
 }
 
+const EMPTY_SESSION_USAGE = {
+    llama_70b: { prompt: 0, completion: 0, total: 0 },
+    llama_3_1_fast: { prompt: 0, completion: 0, total: 0 },
+    gemini_1_5_flash: { prompt: 0, completion: 0, total: 0 },
+    gpt_oss_120b: { prompt: 0, completion: 0, total: 0 },
+    llama_4_scout: { prompt: 0, completion: 0, total: 0 },
+    gpt_oss_20b: { prompt: 0, completion: 0, total: 0 },
+    flux_v1: { generated: 0 },
+    flux_realism: { generated: 0 },
+    flux_anime: { generated: 0 },
+    flux_3d: { generated: 0 },
+    hf_super_realism: { generated: 0 },
+    ideogram: { generated: 0 },
+    gemini_image: { generated: 0 },
+    voice_agent: { queries: 0 }
+  };
+
 export default function Home() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+  const [authenticationError, setAuthenticationError] = useState<string | null>(null);
   const [userName, setUserName] = useState<string>("User");
   
   // Lifted Chat State
@@ -97,42 +116,16 @@ export default function Home() {
   
   // Trigger to refresh sidebar conversations
   const [refreshKey, setRefreshKey] = useState(0);
-  const [sessionUsage, setSessionUsage] = useState<any>({
-    llama_70b: { prompt: 0, completion: 0, total: 0 },
-    llama_3_1_fast: { prompt: 0, completion: 0, total: 0 },
-    gemini_1_5_flash: { prompt: 0, completion: 0, total: 0 },
-    gpt_oss_120b: { prompt: 0, completion: 0, total: 0 },
-    llama_4_scout: { prompt: 0, completion: 0, total: 0 },
-    gpt_oss_20b: { prompt: 0, completion: 0, total: 0 },
-    flux_v1: { generated: 0 },
-    flux_realism: { generated: 0 },
-    flux_anime: { generated: 0 },
-    flux_3d: { generated: 0 },
-    hf_super_realism: { generated: 0 },
-    ideogram: { generated: 0 },
-    gemini_image: { generated: 0 },
-    voice_agent: { queries: 0 }
-  });
-
+  const [usageOwnerId, setUsageOwnerId] = useState<string | null>(null);
+  const [sessionUsage, setSessionUsage] = useState<any>(() => structuredClone(EMPTY_SESSION_USAGE));
   useEffect(() => {
-    try {
-      const saved = localStorage.getItem("chat_session_usage");
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        setSessionUsage((prev: any) => ({ ...prev, ...parsed }));
-      }
-    } catch (e) {
-      console.error("Failed to load session usage from localStorage", e);
-    }
-  }, []);
-
-  useEffect(() => {
-    localStorage.setItem("chat_session_usage", JSON.stringify(sessionUsage));
-  }, [sessionUsage]);
+    if (usageOwnerId) localStorage.setItem(`chat_session_usage:${usageOwnerId}`, JSON.stringify(sessionUsage));
+  }, [sessionUsage, usageOwnerId]);
 
   useEffect(() => {
     let isActive = true;
     let currentUserId: string | null = null;
+    let authVersion = 0;
 
     const fetchUsageData = async (user: Session['user']) => {
       const { data, error } = await supabase
@@ -155,8 +148,30 @@ export default function Home() {
       }
     };
 
-    const applySession = (session: Session | null) => {
-      if (!isActive) return;
+    const applySession = async (session: Session | null) => {
+      const version = ++authVersion;
+      setAuthenticationError(null);
+      const nextUserId = session?.user.id || null;
+      if (currentUserId !== nextUserId) {
+        let savedUsage = {};
+        try { savedUsage = nextUserId ? JSON.parse(localStorage.getItem(`chat_session_usage:${nextUserId}`) || '{}') : {}; } catch { /* Ignore corrupt local cache. */ }
+        setSessionUsage({ ...structuredClone(EMPTY_SESSION_USAGE), ...savedUsage }); setUsageOwnerId(nextUserId);
+        setIsAuthenticated(null);
+        setMessages([]); setConversationId(null); activeConvIdRef.current = null;
+        conversationCacheRef.current.clear(); migratedImageConversationsRef.current.clear();
+      }
+      currentUserId = nextUserId;
+
+      if (!session) setIsAuthenticated(false);
+      try { await syncMediaSession(session?.access_token); }
+      catch {
+        if (isActive && version === authVersion && session) {
+          setIsAuthenticated(null);
+          setAuthenticationError('Sign-in could not finish. Please reload to retry.');
+        }
+        return; // Never display a new account while its private-media cookie may still belong to the previous one.
+      }
+      if (!isActive || version !== authVersion) return;
 
       currentUserId = session?.user.id || null;
       setIsAuthenticated(!!session);
@@ -180,7 +195,7 @@ export default function Home() {
     };
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
-      applySession(session);
+      queueMicrotask(() => { void applySession(session); });
     });
 
     return () => {
@@ -303,8 +318,7 @@ export default function Home() {
     return (
       <div className="flex h-screen items-center justify-center bg-[#252525] text-white">
         <div className="animate-pulse flex flex-col items-center">
-          <div className="w-12 h-12 rounded-full border-4 border-gray-600 border-t-transparent animate-spin mb-4"></div>
-          <p className="text-gray-400 font-medium">Authenticating...</p>
+          {authenticationError ? <><p className="text-gray-400 font-medium">{authenticationError}</p><button className="mt-4 border border-neutral-500 rounded-lg px-4 py-2" onClick={() => window.location.reload()}>Reload</button></> : <><div className="w-12 h-12 rounded-full border-4 border-gray-600 border-t-transparent animate-spin mb-4"></div><p className="text-gray-400 font-medium">Authenticating...</p></>}
         </div>
       </div>
     );

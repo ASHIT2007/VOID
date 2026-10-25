@@ -1,9 +1,11 @@
+import { apiRateLimit } from '@/lib/api-rate-limit';
 import { requireDeploymentAccess } from '@/lib/deployment-access';
 import { authenticatedUser, loadByokContext } from '@/lib/ai/server';
 import { backendHeaders, backendUrl } from '@/lib/backend';
 export async function POST(request: Request) {
   const denied = requireDeploymentAccess(request); if (denied) return denied;
   const userId = await authenticatedUser(request); if (!userId) return Response.json({ error: 'Sign in first.' }, { status: 401 });
+    const limited = apiRateLimit(userId, 'tools'); if (limited) return limited;
   let body;
   try { body = await request.json(); } catch { return Response.json({ error: 'Invalid selected-file request.' }, { status: 400 }); }
   if (!body) return Response.json({ error: 'Choose a supported file.' }, { status: 400 });

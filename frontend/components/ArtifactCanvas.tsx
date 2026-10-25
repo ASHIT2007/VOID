@@ -1,3 +1,4 @@
+import VoidMenu from './ui/VoidMenu';
 import React, { useState, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -64,7 +65,7 @@ export default function ArtifactCanvas({ artifact, onClose, onArtifactChange, th
   const [isCopied, setIsCopied] = useState(false);
   const [isCopyDropdownOpen, setIsCopyDropdownOpen] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const copyDropdownRef = useRef<HTMLDivElement>(null);
+  const copyTrigger = useRef<HTMLButtonElement>(null);
 
   useLayoutEffect(() => {
     if (artifact) {
@@ -72,16 +73,6 @@ export default function ArtifactCanvas({ artifact, onClose, onArtifactChange, th
       setActiveTab('preview');
     }
   }, [artifact]);
-
-  useEffect(() => {
-    const handleClickOutside = (event: MouseEvent) => {
-      if (copyDropdownRef.current && !copyDropdownRef.current.contains(event.target as Node)) {
-        setIsCopyDropdownOpen(false);
-      }
-    };
-    document.addEventListener('mousedown', handleClickOutside);
-    return () => document.removeEventListener('mousedown', handleClickOutside);
-  }, []);
 
   const normalizedType = useMemo(() => {
     const t = (artifact?.type || '').toLowerCase();
@@ -431,8 +422,10 @@ export default function ArtifactCanvas({ artifact, onClose, onArtifactChange, th
           )}
 
           {/* Copy ⌄ Button with Dropdown Menu (Claude Style) */}
-          <div className="relative" ref={copyDropdownRef}>
+          <div className="relative">
             <button
+              ref={copyTrigger}
+              type="button" aria-label="Copy options" aria-haspopup="menu" aria-expanded={isCopyDropdownOpen}
               onClick={() => setIsCopyDropdownOpen(!isCopyDropdownOpen)}
               className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#27272A] rounded-lg border border-gray-200 dark:border-[#3F3F46] transition-all cursor-pointer shadow-xs"
             >
@@ -449,23 +442,15 @@ export default function ArtifactCanvas({ artifact, onClose, onArtifactChange, th
               )}
             </button>
 
-            <AnimatePresence>
-              {isCopyDropdownOpen && (
-                <motion.div
-                  initial={{ opacity: 0, y: 4, scale: 0.95 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: 4, scale: 0.95 }}
-                  transition={{ duration: 0.12 }}
-                  className="void-menu absolute right-0 top-full mt-1.5 w-44 bg-white dark:bg-[#1F1F23] rounded-xl shadow-xl border border-gray-200 dark:border-[#333338] py-1 z-50 overflow-hidden"
-                >
-                  <button
+            <VoidMenu open={isCopyDropdownOpen} anchorRef={copyTrigger} onClose={() => setIsCopyDropdownOpen(false)} label="Copy artifact" theme={theme === 'light' ? 'light' : 'dark'}>
+                  <button type="button" role="menuitem" tabIndex={-1}
                     onClick={handleCopyCode}
-                    className="w-full px-3 py-2 text-left text-xs text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#2A2A30] flex items-center gap-2 transition-colors"
+                    className="void-menu-option w-full rounded-xl px-3 py-2.5 text-left text-xs text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#2A2A30] flex items-center gap-2 transition-colors"
                   >
                     <Copy size={13} className="text-gray-400" />
                     <span>Copy code</span>
                   </button>
-                  <button
+                  <button type="button" role="menuitem" tabIndex={-1}
                     onClick={() => {
                       const plain = localContent.replace(/<[^>]+>/g, '').trim();
                       navigator.clipboard.writeText(plain);
@@ -473,14 +458,12 @@ export default function ArtifactCanvas({ artifact, onClose, onArtifactChange, th
                       setIsCopyDropdownOpen(false);
                       setTimeout(() => setIsCopied(false), 2000);
                     }}
-                    className="w-full px-3 py-2 text-left text-xs text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#2A2A30] flex items-center gap-2 transition-colors"
+                    className="void-menu-option w-full rounded-xl px-3 py-2.5 text-left text-xs text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-[#2A2A30] flex items-center gap-2 transition-colors"
                   >
                     <FileText size={13} className="text-gray-400" />
                     <span>Copy plain text</span>
                   </button>
-                </motion.div>
-              )}
-            </AnimatePresence>
+            </VoidMenu>
           </div>
 
           {/* Download File */}

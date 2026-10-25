@@ -4,7 +4,7 @@
 
 Run **one private, trusted-user instance** on a persistent Docker/Node host. The app needs streaming, WebSockets and persistent files. The active workspaces are Next.js `frontend`, `backend/server` (`@void/agent-server`) and `shared` (`@void/shared`). There is no separate dashboard or runtime SQLite key pool. The optional Windows desktop agent is outside the web release.
 
-Production requires private deployment credentials before Supabase sign-in. Each frontend API checks access independently; AI calls between services require `VOID_INTERNAL_KEY`. Missing configuration fails closed. Send Basic credentials only over HTTPS or an encrypted tunnel. These credentials grant access to the whole instance, including local media. Supabase policies isolate cloud conversations, but shared agent state/local files and client-side plan counters are **not suitable for public multi-tenant SaaS, billing or quotas**. Disable Supabase signup and invite trusted accounts.
+Production requires private deployment credentials before Supabase sign-in. Each frontend API checks access independently; AI calls between services require `VOID_INTERNAL_KEY`. Missing configuration fails closed. Send Basic credentials only over HTTPS or an encrypted tunnel. These credentials grant access to the deployment; a verified Supabase account is also required for uploads and private media. Agent sessions, attachments, generated images and infographic files are account-scoped. Rate limits and sessions remain process-local, and client-side plan counters are **not suitable for public SaaS billing or quotas**. Disable Supabase signup and invite trusted accounts.
 
 ## Database and authentication
 
@@ -67,11 +67,11 @@ Open https://YOUR_DOMAIN, enter deployment credentials, then sign in with your i
 
 Sign in and open Settings → AI Providers to connect, discover and select models. Provider credentials are AES-256-GCM encrypted in Supabase and decrypted only within the backend request. Set the same `ENCRYPTION_KEY` and `VOID_INTERNAL_KEY` on both services. Configure provider-side spending limits.
 
-Managed chat is available when `GROQ_API_KEY` is configured, subject to the frontend's authenticated account policy. `VOID_MANAGED_GROQ_MODEL` selects the managed model. `VOID_ALLOW_FREE_CHAT=false` disables non-admin managed chat and the unscoped internal fallback. A BYOK context never falls through to the old shared key pool.
+Managed chat is available when `GROQ_API_KEY` is configured, subject to the frontend's authenticated account policy. `VOID_MANAGED_GROQ_MODEL` selects the managed model. Ordinary accounts must connect their own keys; managed chat is restricted to verified admins. A BYOK context never falls through to the old shared key pool.
 
-For Railway, Render or another persistent Node host, use `npm ci && npm run build` as the build command and `npm start` as the start command. Inject production credentials and Supabase configuration. The supervisor uses the platform's `PORT`, starts the backend on a distinct `BACKEND_PORT`, waits for `/api/ping`, and starts Next.js. Use `/api/health` for the public health check. Configure persistent disks for the three file-storage paths below. Hosts must support long streaming requests and WebSocket upgrades.
+For Railway, Render or another persistent Node host, use `npm ci --include=dev && npm run build` as the build command and `npm start` as the start command. Inject production credentials and Supabase configuration. The supervisor uses the platform's `PORT`, starts the backend on a distinct `BACKEND_PORT`, waits for `/api/ping`, and starts Next.js. Use `/api/health` for the public health check. Set VOID_STORAGE_DIR to an absolute persistent directory (for example /var/data/void). Both Node processes must use the same value on a combined host. It stores attachments, generated-images and posters in account-specific subdirectories. ATTACHMENT_STORAGE_DIR can separately override the attachment root. Hosts must support long streaming requests and WebSocket upgrades.
 
-Optional image workers require your configured endpoint and key; this build does not provision a worker. Host file/code execution is disabled in production. Restoring that feature safely requires a separate isolated sandbox.
+Optional image workers require your configured endpoint and key; this build does not provision a worker. Host file/code execution is disabled in production. Python and JavaScript run in a bounded browser worker after workspace approval; local Office generation and selected-file reads run on the user device. Python supports the bundled standard library, without arbitrary package installation or network access.
 
 ## Separate hosts
 
@@ -86,8 +86,8 @@ npm run build
 
 | Service | Start command | Runtime settings |
 | --- | --- | --- |
-| Frontend | `npm run start:frontend` | NODE_ENV=production, PORT, access credentials, VOID_INTERNAL_KEY, private BACKEND_URL, frontend provider keys. Persist root data and frontend/public/generated_posters. |
-| Agent backend | `npm run start:backend` | NODE_ENV=production, PORT, HOST as needed, ENCRYPTION_KEY, VOID_INTERNAL_KEY, provider keys, FRONTEND_URL, VOID_ALLOWED_ORIGINS. Persist backend/server/data for attachments. |
+| Frontend | `npm run start:frontend` | NODE_ENV=production, PORT, access credentials, VOID_INTERNAL_KEY, private BACKEND_URL, frontend provider keys. Persist VOID_STORAGE_DIR (generated-images and posters subdirectories). |
+| Agent backend | `npm run start:backend` | NODE_ENV=production, PORT, HOST as needed, ENCRYPTION_KEY, VOID_INTERNAL_KEY, provider keys, FRONTEND_URL, VOID_ALLOWED_ORIGINS. Persist VOID_STORAGE_DIR/attachments, or the ATTACHMENT_STORAGE_DIR override. |
 
 Use private networking or HTTPS between hosts. FRONTEND_URL must reach the frontend for image generation. Next.js forwards `/api/voice-stream` to its runtime BACKEND_URL; an external proxy can also forward only that path. `VOICE_PUBLIC_WS_URL` optionally selects another public WSS endpoint. Never return private backend IPs to browsers. Keep one backend replica: voice tickets and agent sessions are instance-local. Allow long AI requests and streaming.
 
@@ -99,7 +99,14 @@ Combined `npm start` loads root .env before starting both services, preserving i
 - Anonymous frontend AI/media routes must reject access. Direct backend AI routes require the service key. Retired dashboard/proxy routes must return 404, and invalid voice tickets must be rejected.
 - In staging, test login, recovery, logout, history reload, uploads, streamed chat, voice and each configured image provider. Confirm no provider/service secrets appear in browser responses or bundles.
 - Require passing GitHub Actions for the pushed commit, including Linux Docker build/smoke checks. Re-run npm audit before release; a clean result is not a security guarantee.
-- Back up all three app file volumes, encryption key and Supabase separately. Keep the app stopped during a consistent file snapshot. Practice restoring to staging. Do not delete production volumes.
+- Back up VOID_STORAGE_DIR, any separate attachment/legacy volumes, the encryption key and Supabase separately. Keep the app stopped during a consistent file snapshot. Practice restoring to staging. Do not delete production volumes.
 - Update by backing up, pulling a tested commit and repeating the Compose command. Roll back to a previous tested commit with a compatible database snapshot when necessary.
 
 References: [Caddy HTTPS](https://caddyserver.com/docs/automatic-https), [Caddy streaming/WebSockets](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy), [Docker volumes](https://docs.docker.com/engine/storage/volumes/), [Supabase private buckets](https://supabase.com/docs/guides/storage/buckets/fundamentals), [Supabase storage policies](https://supabase.com/docs/guides/storage/security/access-control).
+
+
+## Owner-scoped media upgrade (2026-10-23)
+
+Existing flat files have no trustworthy ownership metadata. The new code never assigns them to an arbitrary account: old flat attachment/image URLs return 404, and legacy public generated_posters URLs return 410. Preserve existing volumes and backups. Regenerate visuals or re-upload the original files while signed in; an operator can migrate a file only after independently verifying its owner from the owning conversation. New uploads and media require the account that created them. No legacy data is deleted by this upgrade.
+
+With the Docker default, all new files live in the existing generated-images volume mounted at /app/data. The old backend-data and generated-posters mounts remain for recovery; do not remove them before validating backups and ownership. Separate frontend/backend hosts must persist their own corresponding subdirectories and use the private attachment service.

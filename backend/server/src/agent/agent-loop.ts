@@ -28,6 +28,7 @@ import {
   type Source,
 } from './agent-session.js';
 import crypto from 'crypto';
+import { sanitizeProviderErrorMessage } from '../lib/error-redaction.js';
 import type { AgentAttachment } from './attachment-text.js';
 import { isQuestionSetRequest } from './effort-policy.js';
 import { ATTACHMENT_ONLY_INSTRUCTION, retrieveAttachmentContext, shouldGroundToAttachments } from './attachment-grounding.js';
@@ -345,14 +346,16 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<void> {
     let session: AgentSession;
     if (options.sessionId && getSession(options.sessionId)) {
       session = getSession(options.sessionId)!;
+      if (session.ownerId !== currentByokContext()?.userId) throw new Error('Session belongs to a different account.');
       if (session.messages[0]?.role === 'system') {
         session.messages[0] = { ...session.messages[0], content: sessionSystemPrompt };
       }
     } else {
-      session = createSession(options.sessionId);
+      session = createSession(options.sessionId, currentByokContext()?.userId);
       addMessage(session.id, { role: 'system', content: sessionSystemPrompt });
     }
 
+    const turnStartIndex = options.message ? session.messages.length : 1;
     if (options.message) {
       const reasoningPolicy = reasoningEffort === 'high'
         ? 'Use deep, deliberate reasoning for this turn. Explore plausible alternatives only when they could change the result, test assumptions, cross-check consequential claims, and review the answer for subtle errors before responding. Hold the full relevant context in view and explain material tradeoffs. Unless the user requests brevity, make the final answer more complete and descriptive than medium or low effort by adding useful context, concrete examples, nuance, and implications without repetition or filler. Perform all reasoning internally or inside <think> tags. Never output a "Reasoning Process" heading or expose private planning steps in the user-visible response.'
@@ -393,6 +396,8 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<void> {
           : userText,
       });
     }
+
+    const turnAnchor = session.messages[turnStartIndex];
 
     // Emit the session ID so the client can track it
     onEvent({ type: 'thinking', content: session.id });
@@ -443,9 +448,12 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<void> {
         ? permittedSchemas.filter((schema) => allowedToolNames.has(schema.function.name))
         : permittedSchemas;
       const protocolOptions = { knownToolNames: getAllToolSchemas().map(schema => schema.function.name), preserveExamples: requestsToolExample(options.message || String(latestUserMessage || '')) };
-      pruneMessages(session.id, contextBudget);
+      pruneMessages(session.id, contextBudget, Math.max(1, session.messages.indexOf(turnAnchor)));
 
-      const estimatedTokens = estimateMessageTokens(session.messages);
+      const estimatedTokens = estimateMessageTokens([...session.messages,
+        ...(options.systemContext ? [{ role: 'system' as const, content: options.systemContext }] : []),
+        ...(!options.internalTask ? [toolInstructions(schemas, false)] : []),
+      ]) + 256; // Include role evidence, personalization, and tool transport in every fallback fit check.
       // Reserve enough quota for a minimally useful completion. Previously the
       // router checked only input tokens, so a route could pass preflight and
       // immediately receive an upstream TPM 429 when output began.
@@ -700,12 +708,14 @@ export async function runAgentLoop(options: AgentLoopOptions): Promise<void> {
             // One compatibility retry on this route; permissions stay intact.
             attempt--; continue;
           }
-          lastError = streamErr;
+          const rawMessage = String(streamErr?.message || streamErr);
+          const safeMessage = sanitizeProviderErrorMessage(apiKey ? rawMessage.split(apiKey).join('[redacted-key]') : rawMessage);
+          lastError = Object.assign(new Error(safeMessage), { status: streamErr?.status });
           lastAttemptedModel = publicModelName;
           const byok = currentByokContext();
-          if (byok) recordByokOutcome(byok.userId, platform, modelId, false, 0, { connectionId: byokConnectionId(byok, keyId), error: streamErr });
-          console.warn(`[AgentLoop] Model ${modelId} (${displayName}) error: ${streamErr.message}. Attempt ${attempt + 1}/${maxProviderAttempts}`);
-          logDebug(`[AgentLoop] Model ${modelId} (${displayName}) failed: ${String(streamErr?.message || streamErr).replace(/\s+/g, ' ').slice(0, 500)}`);
+          if (byok) recordByokOutcome(byok.userId, platform, modelId, false, 0, { connectionId: byokConnectionId(byok, keyId), error: lastError });
+          console.warn(`[AgentLoop] Model ${modelId} (${displayName}) error: ${safeMessage}. Attempt ${attempt + 1}/${maxProviderAttempts}`);
+          logDebug(`[AgentLoop] Model ${modelId} (${displayName}) failed: ${safeMessage}`);
           const skipId = `${platform}:${modelId}:${keyId}`;
           skipKeys.add(skipId);
           if (shouldDiversifyModelAfterFailure(streamErr)) {

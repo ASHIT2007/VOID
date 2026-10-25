@@ -893,7 +893,7 @@ export default function VisualDesignStudio({ data: rawData, onClose, onChange, i
         <div className="min-w-0 flex-1"><h2 className="truncate text-[13px] font-semibold tracking-[-0.01em]">{data.title}</h2><p className="truncate text-[10px] capitalize text-white/40">{typeof data.format === "string" ? data.format.replace(/-/g, " ") : "presentation"} · Page {selectedIndex + 1} of {data.slides.length} · Quality {quality.score}</p></div>
         {!compactStudio && <div className="flex items-center gap-2">
           <Palette size={16} className="text-white/50" />
-          <VoidSelect aria-label="Design style" value={data.designPlan?.style} onChange={(event) => commitData((current) => withDesignStyle(current, event.target.value as DesignStyle))} className="h-8 rounded-md border border-white/10 bg-[#191a1c] px-2 text-xs outline-none transition-colors hover:border-white/20 focus:border-white/30">
+          <VoidSelect theme="dark" aria-label="Design style" value={data.designPlan?.style} onChange={(event) => commitData((current) => withDesignStyle(current, event.target.value as DesignStyle))} className="h-8 rounded-md border border-white/10 bg-[#191a1c] px-2 text-xs outline-none transition-colors hover:border-white/20 focus:border-white/30">
             {DESIGN_STYLES.map((style) => <option key={style.value} value={style.value}>{style.label}</option>)}
           </VoidSelect>
         </div>}

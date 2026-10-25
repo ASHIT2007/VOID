@@ -1,11 +1,12 @@
 import 'server-only';
+import { apiRateLimit } from '@/lib/api-rate-limit';
 import { authenticatedUser, loadByokContext, openKey, serviceDb } from './server';
 import { DEFAULT_VOICE_CONFIG, GEMINI_VOICES, OPENAI_VOICES, parseVoiceConfig, type VoiceConfig } from '../voice-config';
 export const VOICE_HEADERS = { 'Cache-Control': 'no-store' };
 export const VOICE_INSTRUCTIONS = 'You are VOID, a helpful voice assistant. Respond naturally and concisely in the language the user speaks. Automatically follow language changes and code-switching, including Hindi, regional Indian languages and Hinglish. Use native pronunciation and a natural regional accent; do not force an American accent. Never claim to have used tools, accessed files or completed external actions unless an actual tool result confirms it.';
 export class VoiceError extends Error { constructor(message: string, public status = 400) { super(message); } }
 export function voiceError(error: unknown) { return Response.json({ error: error instanceof VoiceError ? error.message : 'The selected voice service is unavailable. Check its connection in AI & Providers → Voice Agent.' }, { status: error instanceof VoiceError ? error.status : 502, headers: VOICE_HEADERS }); }
-export async function voiceOwner(request: Request) { const userId = await authenticatedUser(request); if (!userId) throw new VoiceError('Sign in to use your voice settings.', 401); return userId; }
+export async function voiceOwner(request: Request) { const userId = await authenticatedUser(request); if (!userId) throw new VoiceError('Sign in to use your voice settings.', 401); if (apiRateLimit(userId, 'tools')) throw new VoiceError('Too many voice requests. Please wait a minute before retrying.', 429); return userId; }
 export async function loadVoiceConfig(userId: string): Promise<VoiceConfig> {
   const { data, error } = await serviceDb().from('voice_preferences').select('config').eq('user_id', userId).maybeSingle();
   if (error) throw new VoiceError('Voice settings storage is unavailable. Apply the 20260928000000_voice_agent.sql migration.', 503);

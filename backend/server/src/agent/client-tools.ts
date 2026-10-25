@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import type { ToolResult } from './tool-registry.js';
 export type ClientToolEvent = { type: 'client_tool'; userId: string; requestId: string; token: string; name: string; args: Record<string, unknown>; expiresAt: number };
 type Context = { userId: string; signal: AbortSignal; emit: (event: ClientToolEvent) => void };
@@ -9,7 +9,7 @@ export function withClientTools<T>(value: Context, action: () => Promise<T>) { r
 export async function requestClientTool(name: string, args: Record<string, unknown>): Promise<ToolResult> {
   const current = context.getStore();
   if (!current || current.signal.aborted) return { content: 'This operation requires the signed-in browser workspace.', error: 'browser_unavailable' };
-  if (pending.size >= 100) return { content: 'The device workspace is busy. Please retry.', error: 'workspace_busy' };
+  if (pending.size >= 100 || [...pending.values()].filter(item => item.userId === current.userId).length >= 8) return { content: 'The device workspace is busy. Please retry.', error: 'workspace_busy' };
   const requestId = randomUUID(), token = randomBytes(32).toString('hex');
   // Decks may prepare several model-generated visuals in bounded batches.
   const timeoutMs = name === 'generate_presentation' ? 600_000 : 120_000;
@@ -25,6 +25,6 @@ export async function requestClientTool(name: string, args: Record<string, unkno
 }
 export function completeClientTool(userId: string, requestId: string, token: string, result: ToolResult): boolean {
   const item = pending.get(requestId);
-  if (!item || item.userId !== userId || item.token !== token) return false;
+  if (!item || item.userId !== userId || !/^[a-f0-9]{64}$/.test(token) || !timingSafeEqual(Buffer.from(item.token), Buffer.from(token))) return false;
   item.resolve(result); return true;
 }

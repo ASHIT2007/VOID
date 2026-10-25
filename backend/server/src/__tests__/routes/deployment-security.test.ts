@@ -40,7 +40,7 @@ describe('production deployment perimeter', () => {
         expect((await fetch(`${base}/api/${route}`, { method: 'POST' })).status, route).toBe(401);
       }
       expect((await fetch(`${base}/api/ping`)).status).toBe(200);
-      expect((await fetch(`${base}/api/attachments`, { method: 'POST', headers: { 'x-void-internal-key': internal } })).status).toBe(400);
+      expect((await fetch(`${base}/api/attachments`, { method: 'POST', headers: { 'x-void-internal-key': internal, 'x-void-user-id': 'deployment-test-owner' } })).status).toBe(400);
       const setup = { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'owner@example.com', password: 'a-strong-password' }) };
       expect((await fetch(`${base}/api/auth/setup`, setup)).status).toBe(404);
       for (const route of ['keys', 'models', 'fallback', 'embeddings', 'analytics', 'health', 'settings']) {

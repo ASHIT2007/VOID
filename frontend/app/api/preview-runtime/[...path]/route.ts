@@ -1,10 +1,12 @@
 import { requireDeploymentAccess } from '@/lib/deployment-access';
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import { existsSync } from 'node:fs';
 import path from 'node:path';
 
-const runtimeRequire = createRequire(path.join(process.cwd(), 'package.json'));
-const threeRoot = path.resolve(path.dirname(runtimeRequire.resolve('three')), '..');
+// This npm workspace hoists Three.js to the repository node_modules directory.
+// Resolve its files directly: bundlers can turn require.resolve into a module ID.
+const roots = [path.join(process.cwd(), 'node_modules', 'three'), path.resolve(process.cwd(), '..', 'node_modules', 'three')];
+const threeRoot = roots.find(root => existsSync(path.join(root, 'build', 'three.module.js'))) || roots[1];
 
 export async function GET(_request: Request, context: { params: Promise<{ path: string[] }> }) {
   const denied = requireDeploymentAccess(_request);

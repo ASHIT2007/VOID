@@ -1,3 +1,4 @@
+import { apiRateLimit } from '@/lib/api-rate-limit';
 import { requireDeploymentAccess } from '@/lib/deployment-access';
 import { apiError, authenticatedUser, discoverModels, isAdminUser, NON_CHAT_MODEL_PATTERN, openKey, PROVIDERS, PROVIDER_CAPABILITIES, providerStorageError, safeBaseUrl, sealKey, serviceDb, type ProviderId, type TaskCapability } from '@/lib/ai/server';
 
@@ -8,7 +9,11 @@ const ids = new Set<ProviderId>([...Object.keys(PROVIDERS) as ProviderId[], 'cus
 async function owner(request: Request): Promise<string | Response> {
   const denied = requireDeploymentAccess(request);
   if (denied) return denied;
-  try { return await authenticatedUser(request) || Response.json({ error: 'Sign in to manage AI providers.' }, { status: 401, headers: noStore }); }
+  try {
+    const userId = await authenticatedUser(request);
+    if (!userId) return Response.json({ error: 'Sign in to manage AI providers.' }, { status: 401, headers: noStore });
+    return apiRateLimit(userId, 'providers') || userId;
+  }
   catch { return Response.json({ error: providerStorageError() }, { status: 503, headers: noStore }); }
 }
 
@@ -44,7 +49,7 @@ export async function GET(request: Request) {
   const admin = await isAdminUser(userId);
   return Response.json({ providers: connections, models: filteredModels, preferences: preferences || { default_mode: 'AUTO' },
     schemaOutdated: legacySchema,
-    managed: { chat: (admin || process.env.VOID_ALLOW_FREE_CHAT !== 'false') && Boolean(process.env.GROQ_API_KEY)
+    managed: { chat: admin && Boolean(process.env.GROQ_API_KEY)
       && /^[0-9a-f]{64}$/i.test(process.env.ENCRYPTION_KEY || ''),
       image: (admin && Boolean(process.env.CLOUDFLARE_SDXL_URL && (process.env.CLOUDFLARE_SDXL_KEY || process.env.IMG2IMG_WORKER_KEY)
         || process.env.OPENAI_API_KEY || process.env.GEMINI_API_KEY)
@@ -138,7 +143,7 @@ export async function PATCH(request: Request) {
       if (error) throw error;
     } else if (action === 'refresh' || action === 'test' || action === 'replace') {
       const key = action === 'replace' && typeof body.apiKey === 'string' ? body.apiKey.trim() : openKey(connection);
-      if (!key) return Response.json({ error: 'Enter an API key.' }, { status: 400 });
+      if (!key || key.length > 4096) return Response.json({ error: 'Enter an API key of at most 4,096 characters.' }, { status: 400 });
       const { data: existing } = await db.from('provider_models').select('model_id').eq('connection_id', id).limit(1);
       const models = await discoverModels(connection.provider_id as ProviderId, key, connection.base_url || undefined,
         connection.provider_id === 'custom' ? existing?.[0]?.model_id : undefined);

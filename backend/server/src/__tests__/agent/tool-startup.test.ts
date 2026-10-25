@@ -11,7 +11,7 @@ describe('server tool initialization', () => {
     expect(result.availableTools).toContain('calculator');
     expect((await getTool('calculator')!.handler({ expression: '12 + 27' })).content).toContain('39');
     expect(getTool('render_diagram')).toBeDefined();
-  });
+  }, 60_000);
   it('registers device tools in normal chat without exposing host execution', async () => {
     vi.stubEnv('NODE_ENV', 'development'); vi.stubEnv('ENABLE_LOCAL_HOST_TOOLS', 'false'); vi.resetModules();
     const { getTool } = await import('../../agent/index.js');

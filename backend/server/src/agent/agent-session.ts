@@ -19,6 +19,7 @@ export interface Source {
 
 export interface AgentSession {
   id: string;
+  ownerId?: string;
   messages: ChatMessage[];
   createdAt: number;
   lastActiveAt: number;
@@ -30,10 +31,16 @@ export interface AgentSession {
 const sessionStore = new Map<string, AgentSession>();
 
 /** Create a new agent session (or use a supplied ID). */
-export function createSession(id?: string): AgentSession {
+export function createSession(id?: string, ownerId?: string): AgentSession {
   const sessionId = id || crypto.randomUUID();
+  if (sessionStore.has(sessionId) && sessionStore.get(sessionId)?.ownerId !== ownerId) throw new Error('Session belongs to a different account.');
+  if (!sessionStore.has(sessionId)) {
+    if (sessionStore.size >= 1000) cleanupStaleSessions(30 * 60 * 1000);
+    if (sessionStore.size >= 1000 || [...sessionStore.values()].filter(session => session.ownerId === ownerId).length >= 100) throw new Error('Too many active conversation sessions. Wait before opening another conversation.');
+  }
   const session: AgentSession = {
     id: sessionId,
+    ownerId,
     messages: [],
     createdAt: Date.now(),
     lastActiveAt: Date.now(),
@@ -42,6 +49,11 @@ export function createSession(id?: string): AgentSession {
   };
   sessionStore.set(sessionId, session);
   return session;
+}
+
+export function getOwnedSession(id: string, ownerId: string): AgentSession | undefined {
+  const session = ownerId ? getSession(id) : undefined;
+  return session?.ownerId === ownerId ? session : undefined;
 }
 
 /** Retrieve a session (returns undefined if not found). */
@@ -108,36 +120,31 @@ export function getSources(id: string): Source[] {
 
 /**
  * Prune older messages to stay within a token budget.
- * Keeps the system prompt (index 0) and the most-recent messages
- * that fit within `maxTokens` (estimated as chars/4).
+ * Keeps the system prompt, current turn and complete earlier turns that fit.
  */
-export function pruneMessages(id: string, maxTokens: number): void {
+export function pruneMessages(id: string, maxTokens: number, preserveFrom?: number): void {
   const session = getSession(id);
   if (!session || session.messages.length <= 1) return;
-
-  const estimateTokens = estimateContentTokens;
-
-  const systemPrompt = session.messages[0];
-  let tokens = estimateTokens(systemPrompt.content);
-
-  const recentMessages: ChatMessage[] = [];
-
-  // Walk backwards, keeping messages until the budget runs out.
-  for (let i = session.messages.length - 1; i >= 1; i--) {
-    const msg = session.messages[i];
-    let msgTokens = estimateTokens(msg.content);
-    if (msg.tool_calls) {
-      msgTokens += Math.ceil(JSON.stringify(msg.tool_calls).length / 4);
-    }
-
-    if (tokens + msgTokens > maxTokens && recentMessages.length > 0) {
-      break;
-    }
-    tokens += msgTokens;
-    recentMessages.unshift(msg);
+  // Keep the current request and every result from this turn together. A model
+  // with insufficient context must be rejected by routing, not lose evidence.
+  let lastUser = session.messages.length - 1;
+  while (lastUser > 1 && session.messages[lastUser].role !== 'user') lastUser--;
+  const anchor = Math.max(1, preserveFrom ?? lastUser);
+  const protectedMessages = session.messages.slice(anchor);
+  let tokens = estimateContentTokens(session.messages[0].content)
+    + protectedMessages.reduce((sum, message) => sum + estimateContentTokens(message.content)
+      + (message.tool_calls ? Math.ceil(JSON.stringify(message.tool_calls).length / 4) : 0), 0);
+  let start = anchor;
+  // Retain complete earlier turns, including their tool-call/result pairs.
+  while (start > 1) {
+    let previous = start - 1;
+    while (previous > 1 && session.messages[previous].role !== 'user') previous--;
+    const cost = session.messages.slice(previous, start).reduce((sum, message) => sum + estimateContentTokens(message.content)
+      + (message.tool_calls ? Math.ceil(JSON.stringify(message.tool_calls).length / 4) : 0), 0);
+    if (tokens + cost > maxTokens) break;
+    tokens += cost; start = previous;
   }
-
-  session.messages = [systemPrompt, ...recentMessages];
+  session.messages = [session.messages[0], ...session.messages.slice(start)];
   session.lastActiveAt = Date.now();
 }
 

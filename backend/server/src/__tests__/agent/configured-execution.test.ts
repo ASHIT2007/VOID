@@ -44,7 +44,7 @@ describe('configured orchestration execution', () => {
     expect(calls[2].systemContext).toContain(assignments[1].task);
     expect(calls[2].systemContext).toContain(report.summary);
     expect(calls[3].systemContext).toContain(assignments[2].task);
-    expect(calls.at(-1)?.allowedTools).toEqual(['generate_pdf']);
+    expect(calls.at(-1)?.allowedTools).toEqual(['web_search', 'web_fetch', 'calculator', 'file_read', 'generate_pdf']);
   });
 
   it('uses configured roles for grounded attachments while preserving the attachment in each stage', async () => {

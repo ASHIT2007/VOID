@@ -15,7 +15,7 @@ RUN npm run build
 
 FROM node:24.13.0-bookworm-slim AS runtime
 WORKDIR /app
-ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOST=0.0.0.0 PORT=3000 BACKEND_PORT=3001
+ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOST=0.0.0.0 PORT=3000 BACKEND_PORT=3001 VOID_STORAGE_DIR=/app/data
 COPY --from=build --chown=node:node /app /app
 RUN mkdir -p /app/data /app/backend/server/data /app/frontend/public/generated_posters && chown -R node:node /app/data /app/backend/server/data /app/frontend/public/generated_posters
 USER node

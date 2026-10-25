@@ -8,7 +8,7 @@ import { requireInternalAccess } from '../../middleware/requireInternalAccess.js
 
 let server: Server | undefined;
 let temporaryRoot = '', base = '';
-const headers = { 'x-void-internal-key': 'attachment-regression-service-key-'.repeat(2) };
+const headers = { 'x-void-user-id': 'attachment-test-owner', 'x-void-internal-key': 'attachment-regression-service-key-'.repeat(2) };
 
 beforeAll(async () => {
   temporaryRoot = await mkdtemp(path.join(tmpdir(), 'void-attachments-test-'));
@@ -50,7 +50,7 @@ describe('private attachment storage', () => {
       expect((await fetch(`${base}/api/attachments/${id}`, { headers })).status).toBe(404);
     }
     const { attachmentPath } = await import('../../lib/attachment-store.js');
-    expect(() => attachmentPath('../outside.txt')).toThrow('Invalid attachment ID');
+    expect(() => attachmentPath('../outside.txt', 'attachment-test-owner')).toThrow('Invalid attachment ID');
   });
   it('downloads untrusted HTML as an attachment regardless of its supplied MIME', async () => {
     const html = '<script>untrusted content</script>'; const { url } = await upload(html, 'text/html');
@@ -59,5 +59,11 @@ describe('private attachment storage', () => {
     expect(response.headers.get('content-type')).toBe('application/octet-stream');
     expect(response.headers.get('content-disposition')).toBe('attachment');
     expect(await response.text()).toBe(html);
+  });
+  it('rejects another account even when it knows the exact attachment URL', async () => {
+    const { url } = await upload('only the uploader can read this');
+    expect((await fetch(base + url, { headers: { ...headers, 'x-void-user-id': 'other-account' } })).status).toBe(404);
+    expect((await fetch(base + url, { headers: { 'x-void-internal-key': headers['x-void-internal-key'] } })).status).toBe(401);
+    const response = await fetch(base + url, { headers }); expect(response.headers.get('cache-control')).toBe('private, no-store');
   });
 });

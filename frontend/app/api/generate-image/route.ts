@@ -1,3 +1,4 @@
+import { apiRateLimit } from '@/lib/api-rate-limit';
 import { requireDeploymentAccess } from '@/lib/deployment-access';
 import { safePublicFetch } from '@void/shared/safe-fetch.mjs';
 import { NextResponse } from 'next/server';
@@ -734,8 +735,8 @@ async function evaluateGeneratedImage(requestedPrompt: string, image: GeneratedI
   }
 }
 
-async function imageResponse(image: GeneratedImage, verified: boolean, notice?: string) {
-  const stored = await storeGeneratedImage(image.bytes, image.mimeType);
+async function storedImageResponse(image: GeneratedImage, verified: boolean, userId: string, notice?: string) {
+  const stored = await storeGeneratedImage(image.bytes, image.mimeType, userId);
   return NextResponse.json({
     url: `/api/generated-image/${stored.id}`,
     modelUsed: image.modelUsed,
@@ -744,9 +745,9 @@ async function imageResponse(image: GeneratedImage, verified: boolean, notice?: 
   });
 }
 
-async function normalizeInputImage(image: string): Promise<string> {
+async function normalizeInputImage(image: string, userId: string): Promise<string> {
   if (/^\/api\/attachments\/[a-f0-9-]{36}$/i.test(image)) {
-    const response = await fetch(backendUrl(image), { headers: backendHeaders(), signal: AbortSignal.timeout(30_000) });
+    const response = await fetch(backendUrl(image), { headers: backendHeaders({ 'x-void-user-id': userId }), signal: AbortSignal.timeout(30_000) });
     if (!response.ok || !response.headers.get('content-type')?.startsWith('image/')) {
       throw new Error('The stored attachment could not be read as an image.');
     }
@@ -757,7 +758,7 @@ async function normalizeInputImage(image: string): Promise<string> {
   }
   const storedImageMatch = image.match(/^\/api\/generated-image\/([a-f0-9-]{36}\.(?:png|jpg|webp))$/i);
   if (storedImageMatch) {
-    const stored = await readGeneratedImage(storedImageMatch[1]);
+    const stored = await readGeneratedImage(storedImageMatch[1], userId);
     return `data:${stored.mimeType};base64,${stored.bytes.toString('base64')}`;
   }
   if (!/^https?:\/\//i.test(image)) return image;
@@ -797,6 +798,13 @@ export async function POST(req: Request) {
   if (!process.env.SUPABASE_SERVICE_ROLE_KEY) {
     return NextResponse.json({ error: 'BYOK storage is not configured.' }, { status: 503 });
   }
+  const internal = process.env.VOID_INTERNAL_KEY || '';
+  const supplied = req.headers.get('x-void-internal-key') || '';
+  const trustedInternal = internal.length >= 32 && timingSafeEqual(createHash('sha256').update(internal).digest(), createHash('sha256').update(supplied).digest());
+  const userId = trustedInternal && req.headers.get('x-void-user-id') || await authenticatedUser(req);
+  if (!userId) return NextResponse.json({ error: 'Sign in to generate images.' }, { status: 401 });
+  const limited = apiRateLimit(userId, 'image'); if (limited) return limited;
+  const imageResponse = (image: GeneratedImage, verified: boolean, notice?: string) => storedImageResponse(image, verified, userId, notice);
   try {
     const { prompt, model, image, sourcePrompt, size, connectedOnly } = await req.json();
     const requestedPrompt = typeof prompt === 'string' ? prompt.trim() : '';
@@ -817,12 +825,6 @@ export async function POST(req: Request) {
     let backupNotice: string | undefined;
     if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
       const imageStartedAt = Date.now();
-      const internal = process.env.VOID_INTERNAL_KEY || '';
-      const supplied = req.headers.get('x-void-internal-key') || '';
-      const trustedInternal = internal.length >= 32 && timingSafeEqual(
-        createHash('sha256').update(internal).digest(), createHash('sha256').update(supplied).digest());
-      const userId = trustedInternal && req.headers.get('x-void-user-id') || await authenticatedUser(req);
-      if (!userId) return NextResponse.json({ error: 'Sign in to generate images.' }, { status: 401 });
       const admin = await isAdminUser(userId);
       {
         const db = serviceDb();
@@ -847,7 +849,7 @@ export async function POST(req: Request) {
           return NextResponse.json({ error: NO_IMAGE_KEY, code: 'image_key_missing' }, { status: 422 });
         }
         backupNotice = candidates.length ? IMAGE_PROVIDER_BACKUP : ADMIN_IMAGE_BACKUP;
-        const sourceData = image ? await normalizeInputImage(String(image)) : null;
+        const sourceData = image ? await normalizeInputImage(String(image), userId) : null;
         const sourceMatch = sourceData?.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/i);
         if (image && !sourceMatch) return NextResponse.json({ error: 'The source image could not be read.' }, { status: 400 });
         if (sourceMatch && !isPosterRequest) {
@@ -947,7 +949,7 @@ export async function POST(req: Request) {
     if (image) {
       console.log('[generate-image] Preparing uploaded image for editing...');
       try {
-        const normalizedImage = await normalizeInputImage(String(image));
+        const normalizedImage = await normalizeInputImage(String(image), userId);
         let enhancedImg2ImgPrompt = requestedPrompt;
         const cleanBase64 = normalizedImage.replace(/^data:image\/[\w.+-]+;base64,/, "");
         const mimeTypeMatch = normalizedImage.match(/^data:(image\/[\w.+-]+);base64,/);

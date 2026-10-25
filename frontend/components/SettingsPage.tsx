@@ -13,7 +13,7 @@ import PersonalizationSettings from './PersonalizationSettings';
 import type { PersonalizationConfig } from '@void/shared/personalization.mjs';
 
 import AccountAccessPanel from "./AccountAccessPanel";
-import { ADMIN_EMAIL, getAccountPlan, isAdminEmail } from "@/lib/plans";
+import { getAccountPlan, isAdminEmail } from "@/lib/plans";
 
 interface SessionUsage {
   [key: string]: {
@@ -50,7 +50,7 @@ interface SettingsPageProps {
 
 
 function CustomSelect({ value, onChange, options, isPro = true }: { value: string, onChange: (val: string) => void, options: SelectOption[], isPro?: boolean }) {
-  return <VoidSelect value={value} aria-label="Setting options" onChange={event => onChange(event.target.value)} className="text-sm" options={options.map(option => ({ value: option.value, label: option.title || option.label, description: option.desc, icon: option.icon || (!isPro && option.isPremium ? <Lock size={12} /> : undefined) }))} />;
+  return <VoidSelect value={value} aria-label="Chat font size" onChange={event => onChange(event.target.value)} className="text-sm" options={options.map(option => ({ value: option.value, label: option.title || option.label, description: option.desc, icon: option.icon || (!isPro && option.isPremium ? <Lock size={12} /> : undefined) }))} />;
 }
 
 export default function SettingsPage({ onClose, sessionUsage, onClearChats, initialTab = "providers", preview = false }: SettingsPageProps) {
@@ -289,11 +289,7 @@ export default function SettingsPage({ onClose, sessionUsage, onClearChats, init
           </div>
           <div hidden={activeTab !== 'general'} className="mx-auto max-w-3xl space-y-8">
             <PersonalizationSettings preview={preview} onSaved={setPersonalization} onDirty={setPersonalizationDirty} />
-            <section className="rounded-2xl border border-black/10 p-5 dark:border-white/10">
-              <h4 className="flex items-center gap-2 text-sm font-semibold"><Trash2 size={15} />Chat data</h4>
-              <p className="mb-4 mt-2 text-xs leading-relaxed text-neutral-500 dark:text-neutral-400">Permanently delete your chat history and folders.</p>
-              <button onClick={handleClearChats} className="rounded-xl border border-black/15 px-4 py-2.5 text-xs font-medium hover:bg-neutral-50 dark:border-white/15 dark:hover:bg-white/5">Clear all chats</button>
-            </section>
+
           </div>
           <AnimatePresence mode="wait">
             
@@ -301,27 +297,25 @@ export default function SettingsPage({ onClose, sessionUsage, onClearChats, init
             {activeTab === "display" && (
               <motion.div key="display" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="max-w-3xl mx-auto space-y-8">
                 <div>
-                  <h3 className="text-3xl font-bold text-gray-900 dark:text-white tracking-tight mb-2">Display & Appearance</h3>
-                  <p className="text-gray-500 text-sm">Personalize the look and feel of the interface.</p>
+                  <h3 className="text-3xl font-bold text-gray-900 dark:text-white tracking-tight mb-2">Display</h3>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="bg-gray-50 dark:bg-[#1A1A1A] p-6 rounded-xl border border-gray-200 dark:border-[#2A2A2A]">
-                    <h4 className="font-bold text-gray-900 dark:text-white mb-4 flex items-center gap-2"><Monitor size={18} /> Theme Settings</h4>
+                    <h4 className="font-bold text-gray-900 dark:text-white mb-4 flex items-center gap-2"><Monitor size={18} /> Theme</h4>
                     <div className="flex bg-gray-200 dark:bg-[#222] p-1 rounded-lg">
-                      <button onClick={toggleTheme} className={`flex-1 flex justify-center items-center gap-2 py-2 rounded font-medium transition-colors ${theme === "light" ? "bg-white text-gray-900 shadow-sm border border-gray-200" : "text-gray-500 hover:text-gray-900 dark:hover:text-white"}`}>
+                      <button onClick={() => { if (theme !== "light") toggleTheme(); }} className={`flex-1 flex justify-center items-center gap-2 py-2 rounded font-medium transition-colors ${theme === "light" ? "bg-white text-gray-900 shadow-sm border border-gray-200" : "text-gray-500 hover:text-gray-900 dark:hover:text-white"}`}>
                         <Sun size={14} /> Light
                       </button>
-                      <button onClick={toggleTheme} className={`flex-1 flex justify-center items-center gap-2 py-2 rounded font-medium transition-colors ${theme === "dark" ? "bg-[#333] text-white shadow-sm border border-[#444]" : "text-gray-500 hover:text-gray-900 dark:hover:text-white"}`}>
+                      <button onClick={() => { if (theme !== "dark") toggleTheme(); }} className={`flex-1 flex justify-center items-center gap-2 py-2 rounded font-medium transition-colors ${theme === "dark" ? "bg-[#333] text-white shadow-sm border border-[#444]" : "text-gray-500 hover:text-gray-900 dark:hover:text-white"}`}>
                         <Moon size={14} /> Dark
                       </button>
                     </div>
                   </div>
 
                   <div className="bg-gray-50 dark:bg-[#1A1A1A] p-6 rounded-xl border border-gray-200 dark:border-[#2A2A2A]">
-                    <h4 className="font-bold text-gray-900 dark:text-white mb-4">Typography</h4>
+                    <h4 className="font-bold text-gray-900 dark:text-white mb-4">Text size</h4>
                     <div>
-                      <label className="block text-sm font-semibold text-gray-600 dark:text-gray-400 mb-2">Chat Font Size</label>
                       <CustomSelect 
                           value={fontSize} 
                           onChange={(val) => setFontSize(val)} 
@@ -336,13 +330,13 @@ export default function SettingsPage({ onClose, sessionUsage, onClearChats, init
                   </div>
 
                   <div className="bg-gray-50 dark:bg-[#1A1A1A] p-6 rounded-xl border border-gray-200 dark:border-[#2A2A2A] md:col-span-2">
-                    <h4 className="font-bold text-gray-900 dark:text-white mb-4">Message Bubble Style</h4>
+                    <h4 className="font-bold text-gray-900 dark:text-white mb-4">Messages</h4>
                     <div className="flex flex-col sm:flex-row gap-4">
                       <button 
                         onClick={() => setMessageStyle("classic")}
                         className={`flex-1 p-4 rounded-xl border-2 text-left transition-all ${messageStyle === "classic" ? "border-gray-900 dark:border-white bg-white dark:bg-[#222]" : "border-gray-200 dark:border-[#333] bg-white dark:bg-[#1A1A1A] hover:border-gray-400 dark:hover:border-[#555]"}`}
                       >
-                        <span className="font-bold block mb-3 text-gray-900 dark:text-white">Classic Bubbles</span>
+                        <span className="font-bold block mb-3 text-gray-900 dark:text-white">Bubbles</span>
                         <div className="bg-gray-900 text-white dark:bg-white dark:text-black p-2 rounded-lg rounded-tr-none text-xs inline-block mb-2">Hi, how are you?</div>
                         <div className="bg-gray-200 dark:bg-[#333] text-gray-800 dark:text-gray-200 p-2 rounded-lg rounded-tl-none text-xs inline-block">I&apos;m good, thanks!</div>
                       </button>
@@ -351,7 +345,7 @@ export default function SettingsPage({ onClose, sessionUsage, onClearChats, init
                         onClick={() => setMessageStyle("modern")}
                         className={`flex-1 p-4 rounded-xl border-2 text-left transition-all ${messageStyle === "modern" ? "border-gray-900 dark:border-white bg-white dark:bg-[#222]" : "border-gray-200 dark:border-[#333] bg-white dark:bg-[#1A1A1A] hover:border-gray-400 dark:hover:border-[#555]"}`}
                       >
-                        <span className="font-bold block mb-3 text-gray-900 dark:text-white">Modern Full-Width</span>
+                        <span className="font-bold block mb-3 text-gray-900 dark:text-white">Full width</span>
                         <div className="flex gap-2 text-xs text-gray-900 dark:text-white mb-2">
                           <span className="font-bold text-gray-900 dark:text-white">You:</span> Hi, how are you?
                         </div>
@@ -374,86 +368,37 @@ export default function SettingsPage({ onClose, sessionUsage, onClearChats, init
 
             {/* ACCOUNT TAB */}
             {activeTab === "account" && (
-              <motion.div key="account" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="max-w-3xl mx-auto space-y-8">
-                <div>
-                  <h3 className="text-3xl font-bold text-gray-900 dark:text-white tracking-tight mb-2">Account Profile</h3>
-                  <p className="text-gray-500 text-sm">Manage your profile, data, and security settings.</p>
-                </div>
-
-                <div className="rounded-2xl border border-gray-200 bg-gray-50 p-6 dark:border-[#323236] dark:bg-[#171719] sm:p-8 flex flex-col md:flex-row items-center gap-8">
-                  <div className="relative group shrink-0">
-                    <div className="w-24 h-24 rounded-full bg-gray-200 dark:bg-[#252528] border-4 border-white dark:border-[#171719] shadow-sm overflow-hidden flex items-center justify-center">
-                      {profileDp ? (
-                        <NextImage unoptimized width={96} height={96} src={profileDp} alt="Profile DP" className="w-full h-full object-cover" />
-                      ) : (
-                        <span className="text-4xl font-bold text-gray-400">{userEmail.charAt(0).toUpperCase()}</span>
-                      )}
+              <motion.div key="account" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="mx-auto max-w-3xl space-y-5">
+                <h3 className="text-2xl font-semibold tracking-tight text-neutral-900 dark:text-white">Account</h3>
+                <section className="flex items-center gap-4 rounded-2xl border border-black/10 p-5 dark:border-white/10">
+                  <div className="relative shrink-0">
+                    <div className="flex size-14 items-center justify-center overflow-hidden rounded-full bg-neutral-100 dark:bg-neutral-800">
+                      {profileDp ? <NextImage unoptimized width={56} height={56} src={profileDp} alt="Profile picture" className="size-full object-cover" /> : <span className="text-xl font-medium text-neutral-500">{userEmail.charAt(0).toUpperCase()}</span>}
                     </div>
-                    <input 
-                      type="file" 
-                      accept="image/*" 
-                      ref={fileInputRef} 
-                      onChange={handleDpUpload} 
-                      className="hidden" 
-                    />
-                    <button 
-                      onClick={() => fileInputRef.current?.click()}
-                      className="absolute bottom-0 right-0 bg-gray-900 hover:bg-black dark:bg-white dark:hover:bg-gray-200 text-white dark:text-black p-2 rounded-full shadow-md border-2 border-white dark:border-[#1E1E1E] transition-colors"
-                      title="Upload new avatar"
-                    >
-                      <Upload size={14} />
+                    <input type="file" accept="image/*" ref={fileInputRef} onChange={handleDpUpload} className="hidden" aria-label="Profile picture" />
+                    <button type="button" onClick={() => fileInputRef.current?.click()} className="absolute -bottom-1 -right-1 flex size-6 items-center justify-center rounded-full border border-black/10 bg-white text-neutral-900 dark:border-white/15 dark:bg-neutral-200" aria-label="Change profile picture"><Upload size={11} /></button>
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="break-all text-sm font-medium text-neutral-900 dark:text-neutral-100">{userEmail}</p>
+                    <button type="button" onClick={() => setShowPlanBenefits(!showPlanBenefits)} aria-expanded={showPlanBenefits} aria-controls="account-plan-details" className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-black/10 px-2.5 py-1 text-[11px] text-neutral-600 hover:bg-black/5 dark:border-white/10 dark:text-neutral-300 dark:hover:bg-white/5">
+                      {isAdmin ? <CheckCircle2 size={12} /> : <Lock size={12} />}{isAdmin ? 'Administrator Pro' : 'Free plan'}<ChevronDown size={12} className={`transition-transform motion-reduce:transition-none ${showPlanBenefits ? 'rotate-180' : ''}`} />
                     </button>
                   </div>
-                  
-                  <div className="min-w-0 flex-1 text-center md:text-left">
-                    <p className="mb-1 text-[11px] font-semibold uppercase tracking-[0.18em] text-gray-500">Signed-in account</p>
-                    <h4 className="truncate text-2xl font-bold text-gray-900 dark:text-white">{userEmail}</h4>
-                    <button
-                      type="button"
-                      onClick={() => setShowPlanBenefits(!showPlanBenefits)}
-                      className={`mt-3 inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
-                        isAdmin
-                          ? "border-black bg-black text-white hover:bg-[#252525] dark:border-white dark:bg-white dark:text-black dark:hover:bg-gray-200"
-                          : "border-gray-300 bg-white text-gray-700 hover:border-gray-500 dark:border-[#414146] dark:bg-[#232326] dark:text-gray-200 dark:hover:border-gray-500"
-                      }`}
-                      aria-expanded={showPlanBenefits}
-                    >
-                      {isAdmin ? <CheckCircle2 size={13} /> : <Lock size={13} />}
-                      <span>{isAdmin ? "Administrator · Pro active" : "Free plan"}</span>
-                      <ChevronDown size={12} className={`transition-transform duration-200 ${showPlanBenefits ? "rotate-180" : ""}`} />
-                    </button>
-                    <p className="mt-3 text-xs leading-relaxed text-gray-500 dark:text-gray-400">
-                      {isAdmin
-                        ? `This account matches the VOID administrator identity (${ADMIN_EMAIL}).`
-                        : "Every non-administrator account is assigned to the Free plan."}
-                    </p>
+                </section>
+                <AnimatePresence>{showPlanBenefits && <AccountAccessPanel accountPlan={accountPlan} onClose={() => setShowPlanBenefits(false)} />}</AnimatePresence>
+                <div className="divide-y divide-black/5 rounded-2xl border border-black/10 dark:divide-white/5 dark:border-white/10">
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+                    <span className="flex items-center gap-2 text-sm"><Download size={15} className="text-neutral-500" />Data backup</span>
+                    <button type="button" onClick={handleExportData} className="rounded-xl border border-black/10 px-3 py-2 text-xs hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/5">Export JSON</button>
                   </div>
-                </div>
-
-                <AnimatePresence>
-                  {showPlanBenefits && <AccountAccessPanel accountPlan={accountPlan} onClose={() => setShowPlanBenefits(false)} />}
-                </AnimatePresence>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
-                  <div className="bg-white dark:bg-[#1A1A1A] p-6 rounded-xl border border-gray-200 dark:border-[#2A2A2A] flex flex-col justify-between">
-                    <div>
-                      <h4 className="font-bold text-gray-900 dark:text-white mb-2 flex items-center gap-2"><Download size={16} /> Export Data</h4>
-                      <p className="text-sm text-gray-500 mb-6">Download a JSON backup of your current settings and token usage.</p>
-                    </div>
-                    <button onClick={handleExportData} className="w-full bg-gray-100 hover:bg-gray-200 dark:bg-[#2A2A2A] dark:hover:bg-[#333] text-gray-900 dark:text-white py-2.5 rounded-lg font-medium transition-colors border border-transparent dark:border-[#3A3A3A]">
-                      Download JSON
-                    </button>
+                  <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+                    <span className="flex items-center gap-2 text-sm"><LogOut size={15} className="text-neutral-500" />This device</span>
+                    <button type="button" onClick={handleSignOut} className="rounded-xl border border-black/10 px-3 py-2 text-xs hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/5">Sign out</button>
                   </div>
-
-                  <div className="bg-white dark:bg-[#1A1A1A] p-6 rounded-xl border border-gray-200 dark:border-[#2A2A2A] flex flex-col justify-between">
-                    <div>
-                      <h4 className="font-bold text-gray-900 dark:text-white mb-2 flex items-center gap-2"><LogOut size={16} /> Sign Out</h4>
-                      <p className="text-sm text-gray-500 mb-6">Log out of your current session on this device securely.</p>
-                    </div>
-                    <button onClick={handleSignOut} className="w-full bg-gray-100 hover:bg-gray-200 dark:bg-[#2A2A2A] dark:hover:bg-[#333] text-gray-900 dark:text-white py-2.5 rounded-lg font-medium transition-colors border border-transparent dark:border-[#3A3A3A]">
-                      Log Out
-                    </button>
-                  </div>
+                  <details className="p-4 text-sm">
+                    <summary className="cursor-pointer text-neutral-500">Chat data</summary>
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-neutral-500">Permanently delete all chats and folders.</p><button type="button" onClick={handleClearChats} className="flex items-center gap-2 rounded-xl border border-black/10 px-3 py-2 text-xs hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/5"><Trash2 size={13} />Clear all chats</button></div>
+                  </details>
                 </div>
               </motion.div>
             )}

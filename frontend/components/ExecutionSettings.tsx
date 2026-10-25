@@ -77,7 +77,7 @@ export default function ExecutionSettings({ view, config, models, providers, sav
     return connection ? <ProviderLogo providerId={connection.provider_id} name={connection.display_name} baseUrl={connection.base_url} size={size} /> : <Plus size={size} className="text-neutral-500" />;
   };
   const selectModel = (id: string | null, change: (id: string) => void, name: string) => (
-    <VoidSelect aria-label={name} value={id || ''} onChange={event => change(event.target.value)} leading={logo(id, 16)} className="text-white">
+    <VoidSelect theme="dark" aria-label={name} value={id || ''} onChange={event => change(event.target.value)} leading={logo(id, 16)} className="text-white">
       <option value="" disabled>Choose a connected model</option>
       {id && !model(id) && <option value={id} disabled>Model unavailable · choose another</option>}
       {providers.filter(connection => models.some(item => item.connection_id === connection.id)).map(connection => (
@@ -145,7 +145,7 @@ export default function ExecutionSettings({ view, config, models, providers, sav
             {!draft.fallbackModelIds.length && <div className="px-1 text-xs text-neutral-500">Primary only</div>}
           </div>
           <div className="grid gap-2 sm:grid-cols-[minmax(0,1fr)_auto]">
-            <VoidSelect aria-label="Fallback model" value={candidates.some(item => item.id === fallbackId) ? fallbackId : ''} onChange={event => setFallbackId(event.target.value)} className={field}><option value="">{candidates.length ? 'Choose another connected model' : 'No additional models available'}</option>{candidates.map(item => <option key={item.id} value={item.id}>{item.display_name} · {providers.find(connection => connection.id === item.connection_id)?.display_name}</option>)}</VoidSelect>
+            <VoidSelect theme="dark" aria-label="Fallback model" value={candidates.some(item => item.id === fallbackId) ? fallbackId : ''} onChange={event => setFallbackId(event.target.value)} className={field}><option value="">{candidates.length ? 'Choose another connected model' : 'No additional models available'}</option>{candidates.map(item => <option key={item.id} value={item.id}>{item.display_name} · {providers.find(connection => connection.id === item.connection_id)?.display_name}</option>)}</VoidSelect>
             <button disabled={!candidates.some(item => item.id === fallbackId) || !model(draft.primaryModelId) || draft.fallbackModelIds.length >= 8} onClick={() => { update({ fallbackModelIds: [...draft.fallbackModelIds, fallbackId] }); setFallbackId(''); }} aria-label="Add fallback model" title="Add fallback model" className="inline-flex shrink-0 items-center justify-center rounded-xl border border-white/15 px-4 py-3 transition-colors hover:bg-white/5 disabled:opacity-30"><Plus size={18} /></button>
           </div>
         </>}

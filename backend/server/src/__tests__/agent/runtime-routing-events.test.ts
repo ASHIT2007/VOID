@@ -20,6 +20,31 @@ function scriptedProvider(failedModel: string) {
   } } as unknown as NonNullable<ReturnType<typeof resolveProvider>>;
 }
 describe('actual runtime routing events', () => {
+  it('retains stage evidence on fallback and skips backups whose context cannot hold it', async () => {
+    const primary = model('evidence-primary'), small = model('evidence-too-small'), backup = model('evidence-backup');
+    primary.contextWindow = 100000; small.contextWindow = 4096; backup.contextWindow = 100000;
+    const evidence = 'ACTUAL_TOOL_EVIDENCE: ' + 'evidence '.repeat(5000);
+    const calls: Array<{ model: string; messages: string }> = [];
+    vi.mocked(resolveProvider).mockReturnValue({ streamChatCompletion: async function* (_key: string, messages: unknown, id: string) {
+      calls.push({ model: id, messages: JSON.stringify(messages) });
+      if (id === primary.modelId) throw new Error('503 Service unavailable');
+      yield { choices: [{ delta: { content: 'Answer based on the retained evidence.' }, finish_reason: 'stop' }] };
+    } } as unknown as NonNullable<ReturnType<typeof resolveProvider>>);
+    await withByokContext({ userId: 'evidence-account', mode: 'AUTO', models: [primary, small, backup], execution: { version: 1, primaryModelId: primary.id, roles: [], fallbackModelIds: [small.id, backup.id] } },
+      () => runAgentLoop({ message: 'Use the stage results.', mode: 'normal', allowedTools: [], systemContext: evidence, onEvent: () => {} }));
+    expect(calls.map(call => call.model)).toEqual([primary.modelId, backup.modelId]);
+    expect(calls.every(call => call.messages.includes(evidence))).toBe(true);
+  });
+  it('never returns or logs the exact decrypted credential in a provider error', async () => {
+    const primary = model('redaction-primary'); const events: AgentEvent[] = [];
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      vi.mocked(resolveProvider).mockReturnValue({ streamChatCompletion: async function* () { throw new Error('503 upstream echoed fixture-credential in its error'); } } as unknown as NonNullable<ReturnType<typeof resolveProvider>>);
+      await withByokContext({ userId: 'redaction-account', mode: 'AUTO', models: [primary], fallbackEnabled: false }, () => runAgentLoop({ message: 'Hello', mode: 'normal', allowedTools: [], maxProviderAttempts: 1, onEvent: event => events.push(event) }));
+      expect(JSON.stringify(events)).not.toContain('fixture-credential');
+      expect(JSON.stringify(warn.mock.calls)).not.toContain('fixture-credential');
+    } finally { warn.mockRestore(); }
+  });
   it('reports the failed primary and actual configured backup before streaming the backup answer', async () => {
     const primary = model('routing-primary'); const backup = model('routing-backup'); const unused = model('unlisted-model');
     // A native-tool-capable backup must not silently replace the user's primary

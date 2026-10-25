@@ -5,8 +5,9 @@
   "scripts": {
     "dev": "node ../scripts/app-supervisor.mjs",
     "dev:next": "next dev",
-    "build": "next build",
+    "build": "next build --webpack",
     "prebuild": "node ../scripts/prepare-sandbox.mjs",
+    "postbuild": "node ../scripts/secure-build-traces.mjs",
     "start": "node ../scripts/app-supervisor.mjs --production",
     "start:next": "next start",
     "lint": "eslint"
@@ -36,7 +37,7 @@
     "md5": "^2.3.0",
     "mermaid": "^11.16.0",
     "msedge-tts": "^2.0.7",
-    "next": "16.3.6",
+    "next": "^16.4.3",
     "pdf-parse": "^2.4.5",
     "pptxgenjs": "^4.0.1",
     "pyodide": "^314.0.7",
@@ -61,7 +62,7 @@
     "@types/react-dom": "^19",
     "esbuild": "^0.28.2",
     "eslint": "^9",
-    "eslint-config-next": "16.3.6",
+    "eslint-config-next": "^16.4.3",
     "tailwindcss": "^4",
     "typescript": "^5"
   }

@@ -1,3 +1,4 @@
+import { apiRateLimit } from '@/lib/api-rate-limit';
 import { requireDeploymentAccess } from '@/lib/deployment-access';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
@@ -18,6 +19,7 @@ export async function POST(request: NextRequest) {
   try {
     const userId = await authenticatedUser(request);
     if (!userId) return NextResponse.json({ error: 'Sign in to add presentation images.' }, { status: 401 });
+    const limited = apiRateLimit(userId, 'tools'); if (limited) return limited;
     const parsed = briefSchema.safeParse(await request.json());
     if (!parsed.success) return NextResponse.json({ error: 'Provide a slide subject and a specific visual brief.' }, { status: 400 });
     const brief = parsed.data;

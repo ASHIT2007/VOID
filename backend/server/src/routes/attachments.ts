@@ -3,14 +3,19 @@ import multer from 'multer';
 import { randomUUID } from 'node:crypto';
 import { mkdirSync } from 'node:fs';
 import { open } from 'node:fs/promises';
-import { attachmentDirectory, attachmentPath, ATTACHMENT_MAX_MB } from '../lib/attachment-store.js';
+import { attachmentOwnerDirectory, attachmentPath, ATTACHMENT_MAX_MB } from '../lib/attachment-store.js';
 
 export const attachmentsRouter = Router();
+attachmentsRouter.use((req, res, next) => {
+  if (!/^[a-zA-Z0-9-]{1,128}$/.test(req.get('x-void-user-id') || '')) { res.status(401).json({ error: 'An authenticated file owner is required.' }); return; }
+  next();
+});
 const upload = multer({
   storage: multer.diskStorage({
-    destination: (_req, _file, callback) => {
-      mkdirSync(attachmentDirectory, { recursive: true });
-      callback(null, attachmentDirectory);
+    destination: (req, _file, callback) => {
+      const directory = attachmentOwnerDirectory(req.get('x-void-user-id')!);
+      mkdirSync(directory, { recursive: true });
+      callback(null, directory);
     },
     filename: (_req, _file, callback) => callback(null, randomUUID()),
   }),
@@ -30,7 +35,7 @@ attachmentsRouter.post('/', (req, res) => {
 attachmentsRouter.get('/:id', async (req, res) => {
   try {
     const id = String(req.params.id);
-    const filePath = attachmentPath(id);
+    const filePath = attachmentPath(id, req.get('x-void-user-id')!);
     const handle = await open(filePath, 'r');
     const header = Buffer.alloc(16);
     try { await handle.read(header, 0, 16, 0); } finally { await handle.close(); }
@@ -42,11 +47,12 @@ attachmentsRouter.get('/:id', async (req, res) => {
       : header.subarray(0, 4).toString() === 'RIFF' && header.subarray(8, 12).toString() === 'WEBP' ? 'image/webp'
       : 'application/octet-stream';
     res.setHeader('Content-Type', mime);
+    res.setHeader('Cache-Control', 'private, no-store');
     res.setHeader('Content-Disposition', mime === 'application/octet-stream' ? 'attachment' : 'inline');
     // The configured storage root can contain hidden parent directories. Pass
     // only the validated UUID to sendFile so its dotfile check stays scoped to
     // the requested filename rather than rejecting a trusted storage root.
-    res.sendFile(id, { root: attachmentDirectory }, (error) => {
+    res.sendFile(id, { root: attachmentOwnerDirectory(req.get('x-void-user-id')!) }, (error) => {
       if (error && !res.headersSent) res.status(404).end();
     });
   } catch { res.status(404).end(); }

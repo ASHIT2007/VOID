@@ -1,9 +1,11 @@
+import { apiRateLimit } from '@/lib/api-rate-limit';
 import { requireDeploymentAccess } from '@/lib/deployment-access';
 import { authenticatedUser } from '@/lib/ai/server';
 import { backendHeaders, backendUrl } from '@/lib/backend';
 export async function POST(request: Request) {
   const denied = requireDeploymentAccess(request); if (denied) return denied;
   const userId = await authenticatedUser(request); if (!userId) return Response.json({ error: 'Sign in first.' }, { status: 401 });
+    const limited = apiRateLimit(userId, 'tools'); if (limited) return limited;
   let body;
   try { body = await request.json(); } catch { return Response.json({ error: 'Invalid JSON result.' }, { status: 400 }); }
   if (!body || typeof body.content !== 'string' || body.content.length > 100000 || typeof body.token !== 'string' || body.token.length !== 64 || typeof body.requestId !== 'string') return Response.json({ error: 'Invalid workspace result.' }, { status: 400 });

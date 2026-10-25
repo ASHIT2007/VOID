@@ -1,3 +1,4 @@
+import { apiRateLimit } from '@/lib/api-rate-limit';
 import { requireDeploymentAccess } from '@/lib/deployment-access';
 import { authenticatedUser, openKey, sealKey, serviceDb } from '@/lib/ai/server';
 
@@ -9,7 +10,7 @@ const isProvider = (value: unknown): value is Provider => value === 'tavily' || 
 const validId = (value: unknown): value is string => typeof value === 'string' && /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i.test(value);
 async function owner(request: Request): Promise<string | Response> {
   const denied = requireDeploymentAccess(request); if (denied) return denied;
-  try { return await authenticatedUser(request) || Response.json({ error: 'Sign in to manage search providers.' }, { status: 401, headers }); }
+  try { const userId = await authenticatedUser(request); return userId ? apiRateLimit(userId, 'providers') || userId : Response.json({ error: 'Sign in to manage search providers.' }, { status: 401, headers }); }
   catch { return Response.json({ error: 'Search provider storage is unavailable.' }, { status: 503, headers }); }
 }
 function storageError(error: { code?: string } | null): Response {

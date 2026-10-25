@@ -1,3 +1,4 @@
+import { apiRateLimit } from '@/lib/api-rate-limit';
 import { requireDeploymentAccess } from '@/lib/deployment-access';
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from 'node:crypto';
@@ -100,6 +101,7 @@ export async function POST(req: NextRequest) {
   if (process.env.SUPABASE_SERVICE_ROLE_KEY) {
     const userId = await authenticatedUser(req);
     if (!userId) return NextResponse.json({ error: 'Sign in to use VOID.' }, { status: 401 });
+    const limited = apiRateLimit(userId, 'chat'); if (limited) return limited;
     const inspectionBody = await req.clone().json().catch(() => ({}));
     try { byok = await loadByokContext(userId, { includeManaged: !inspectionBody.isVoice }); }
     catch { return NextResponse.json({ error: 'Could not load your AI providers.' }, { status: 503 }); }

@@ -4,6 +4,17 @@ import path from "path";
 
 export default function nextConfig(phase: string): NextConfig {
   return {
+    webpack(config, { isServer, webpack }) {
+      if (!isServer) {
+        // PptxGenJS declares these as browser-disabled modules. Webpack needs
+        // the node: scheme normalized before applying that browser mapping.
+        config.plugins.push(new webpack.NormalModuleReplacementPlugin(/^node:(?:fs|https)$/, (resource: { request: string }) => {
+          resource.request = resource.request.slice(5);
+        }));
+        config.resolve.fallback = { ...config.resolve.fallback, fs: false, https: false };
+      }
+      return config;
+    },
     poweredByHeader: false,
     experimental: { proxyClientMaxBodySize: '26mb' },
     async headers() {
@@ -18,6 +29,9 @@ export default function nextConfig(phase: string): NextConfig {
     // framework 404 page until the dev process was restarted.
     distDir: phase === PHASE_DEVELOPMENT_SERVER ? ".next-dev" : ".next-build",
     serverExternalPackages: ['pdf-parse', 'pdfjs-dist'],
+    outputFileTracingExcludes: {
+      '/*': ['.next-dev/**/*', '.next-build/cache/**/*', 'scratch/**/*', '../data/**/*', '../backend/server/data/**/*', 'public/generated_posters/**/*', '.env*'],
+    },
     outputFileTracingIncludes: {
       '/api/preview-runtime/*': ['../node_modules/three/build/*.js', '../node_modules/three/examples/jsm/**/*.js'],
     },

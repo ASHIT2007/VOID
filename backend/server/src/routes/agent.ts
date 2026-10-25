@@ -6,13 +6,14 @@ import { runAgentLoop } from '../agent/agent-loop.js';
 import { randomUUID } from 'node:crypto';
 import { deleteSession } from '../agent/agent-session.js';
 import { runEffortTurn } from '../agent/effort-turn.js';
-import { getSession } from '../agent/agent-session.js';
+import { getOwnedSession } from '../agent/agent-session.js';
 import { enrichAttachmentsWithText } from '../agent/attachment-text.js';
 import { runMediaWorker } from '../agent/media-orchestrator.js';
 import { MEDIA_WORKER_MS } from '../agent/media-budget.js';
 import { withByokContext, type ByokContext } from '../ai/byok-context.js';
 import { withClientTools, completeClientTool } from '../agent/client-tools.js';
 import { searchCredentialSchema } from '../ai/search-credentials.js';
+import { acquireTurn } from '../lib/turn-limits.js';
 
 export const agentRouter = Router();
 
@@ -63,8 +64,8 @@ const chatSchema = z.object({
       contextWindow: z.number().nullable().optional(), enabled: z.boolean(), toolsEnabled: z.boolean().optional(), priority: z.number().optional(),
     })).max(200),
   }).optional(),
-  sessionId: z.string().optional(),
-  message: z.string().min(1),
+  sessionId: z.string().max(160).optional(),
+  message: z.string().min(1).max(120000),
   conversationContext: z.string().max(24000).optional(),
   topicContext: z.string().max(24000).optional(),
   artifactInstructions: z.string().max(14000).optional(),
@@ -112,6 +113,8 @@ agentRouter.post('/chat', async (req: Request, res: Response) => {
   }
 
   const { sessionId, message, model, mode, reasoningEffort, isVoice, attachments, allowedModels, maxAgents, conversationContext, topicContext, artifactInstructions, personalizationInstructions } = parsed.data;
+  const release = acquireTurn(parsed.data.byok?.userId || req.get('x-void-user-id') || 'legacy', sessionId);
+  if (!release) { res.setHeader('Retry-After', '5'); res.status(429).json({ error: 'This account or conversation is busy. Wait for the current response to finish.' }); return; }
 
   const controller = new AbortController();
   const disconnect = () => controller.abort();
@@ -155,6 +158,7 @@ agentRouter.post('/chat', async (req: Request, res: Response) => {
   } finally {
     clearInterval(heartbeat);
     res.removeListener('close', disconnect);
+    release();
   }
 
   if (!res.writableEnded) res.end();
@@ -201,7 +205,12 @@ agentRouter.post('/confirm', async (req: Request, res: Response) => {
     return;
   }
 
-  const { sessionId, approved } = parsed.data;
+  const { sessionId, approved, requestId } = parsed.data;
+  const session = getOwnedSession(sessionId, req.get('x-void-user-id') || '');
+  if (!session || session.pendingConfirmation?.requestId !== requestId) { res.status(404).json({ error: 'Pending operation not found.' }); return; }
+  // Shipped tools use account-bound browser approval tokens. Legacy server-side
+  // confirmations cannot restore an authenticated provider context safely.
+  if (process.env.NODE_ENV === 'production') { res.status(410).json({ error: 'Use the signed-in browser workspace approval.' }); return; }
 
   // Set SSE headers — confirmation resume also streams events
   res.setHeader('Content-Type', 'text/event-stream');
@@ -223,7 +232,7 @@ agentRouter.post('/confirm', async (req: Request, res: Response) => {
 // ── GET /sessions/:id — retrieve session history ────────────────────────
 
 agentRouter.get('/sessions/:id', (req: Request, res: Response) => {
-  const session = getSession(req.params.id as string);
+  const session = getOwnedSession(req.params.id as string, req.get('x-void-user-id') || '');
   if (!session) {
     res.status(404).json({ error: 'Session not found' });
     return;

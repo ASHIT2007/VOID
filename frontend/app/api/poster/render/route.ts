@@ -1,10 +1,11 @@
+import { apiRateLimit } from '@/lib/api-rate-limit';
 import { requireDeploymentAccess } from '@/lib/deployment-access';
 import { NextResponse } from "next/server";
 import { generatePosterLayout } from "@/lib/poster/llm_router";
 import { renderPosterAsset, type PosterMediaAsset } from "@/lib/poster/canvas_renderer";
 import { extractChartFromText } from "@/lib/analysis-visuals";
 import { backendUrl, backendHeaders } from "@/lib/backend";
-import { authenticatedUser } from '@/lib/ai/server';
+import { authenticatedUser, loadByokContext } from '@/lib/ai/server';
 
 // Embed attributable raster assets only from known CDNs. Validate redirects too.
 function allowedImageUrl(value: string): boolean {
@@ -49,11 +50,11 @@ async function downloadImage(image: { url: string; sourceUrl?: string; title?: s
   }
 }
 
-async function findSubjectImages(subjects: string[]): Promise<PosterMediaAsset[]> {
+async function findSubjectImages(subjects: string[], userId: string): Promise<PosterMediaAsset[]> {
   if (!subjects.length) return [];
   try {
     const response = await fetch(backendUrl('/api/agent/media'), { method: 'POST', headers: backendHeaders({ 'Content-Type': 'application/json' }),
-      body: JSON.stringify({ subjects }), signal: AbortSignal.timeout(38_000) });
+      body: JSON.stringify({ subjects, byok: await loadByokContext(userId) }), signal: AbortSignal.timeout(38_000) });
     if (!response.ok) return [];
     const result = await response.json();
     if (!Array.isArray(result.images)) return [];
@@ -74,8 +75,9 @@ export async function POST(req: Request) {
     const wantsInfographic = /\b(?:infographics?|information graphic|visual (?:analysis|explainer|summary|overview|breakdown)|at[- ]a[- ]glance)\b/i.test(topic)
       || /\b(?:analy[sz]e|explain|summari[sz]e)\b[^.!?]{0,80}\bvisually\b/i.test(topic);
     const subject = topic.split(/\n\nRequested changes:/i)[0].replace(/^.*?\b(?:infographics?|information graphic|visual (?:analysis|explainer|summary|overview|breakdown))\s*(?:on|about|for|of)?\s*/i, '').trim();
-    const userId = process.env.SUPABASE_SERVICE_ROLE_KEY ? await authenticatedUser(req) : null;
-    if (process.env.SUPABASE_SERVICE_ROLE_KEY && !userId) return NextResponse.json({ error: 'Sign in to create this visual.' }, { status: 401 });
+    const userId = await authenticatedUser(req);
+    if (!userId) return NextResponse.json({ error: 'Sign in to create this visual.' }, { status: 401 });
+    const limited = apiRateLimit(userId, 'image'); if (limited) return limited;
     const { layout, providerUsed } = await generatePosterLayout(subject, brief, wantsInfographic, userId || undefined);
     // Cached layouts belong to the content generator; never mutate them.
     const renderLayout = { ...layout, sections: layout.sections.map((section) => ({ ...section })) };
@@ -94,9 +96,9 @@ export async function POST(req: Request) {
     }
     const noImages = /\b(?:no|without|do not (?:use|add|include))\s+(?:any\s+)?(?:pics?|pictures?|photos?|images?)\b/i.test(brief);
     const subjects = layout.mediaSubjects?.length ? layout.mediaSubjects : [subject.slice(0, 120)];
-    const media = wantsInfographic && !noImages ? await findSubjectImages(subjects) : [];
+    const media = wantsInfographic && !noImages ? await findSubjectImages(subjects, userId) : [];
     renderLayout.sources = [...new Set([...(layout.sources || []), ...media.flatMap((image) => image.sourceUrl ? [image.sourceUrl] : [])])];
-    const rendered = await renderPosterAsset(renderLayout, media);
+    const rendered = await renderPosterAsset(renderLayout, media, userId);
     return NextResponse.json({ success: true, providerUsed, pngUrl: rendered.pngUrl, pdfUrl: rendered.pdfUrl, layout: renderLayout,
       media: media.map(({ sourceUrl, caption, attribution }) => ({ sourceUrl, caption, attribution })),
       warnings: !noImages && /\b(?:pics?|pictures?|photos?|images?)\b/i.test(brief) && !media.length ? ['No suitable source images could be loaded; this infographic contains native text and visuals only.'] : [] });

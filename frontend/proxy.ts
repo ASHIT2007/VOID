@@ -3,6 +3,22 @@ import { requireDeploymentAccess } from './lib/deployment-access';
 import { backendUrl } from './lib/backend';
 
 export function proxy(request: NextRequest) {
+  // Legacy static media has no reliable owner metadata. Never guess an owner.
+  const legacyMedia = (value: string) => {
+    let decoded = value;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      try { const next = decodeURIComponent(decoded); if (next === decoded) break; decoded = next; } catch { break; }
+    }
+    return decoded.replace(/\\/g, '/').split('/').some(segment => segment.toLowerCase() === 'generated_posters');
+  };
+  let legacy = legacyMedia(request.nextUrl.pathname);
+  if (request.nextUrl.pathname === '/_next/image') {
+    try {
+      const image = new URL(request.nextUrl.searchParams.get('url') || '', request.url);
+      legacy ||= image.origin === request.nextUrl.origin && legacyMedia(image.pathname);
+    } catch { /* The image optimizer rejects malformed targets itself. */ }
+  }
+  if (legacy) return new Response('This legacy visual needs to be regenerated.', { status: 410 });
   if (request.nextUrl.pathname === '/api/health') return NextResponse.next();
   // Immutable public runtime libraries must load from an opaque sandbox origin.
   // Keep this allowlist exact: application pages, API and user files remain gated.

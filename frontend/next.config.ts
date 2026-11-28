@@ -27,7 +27,7 @@ export default function nextConfig(phase: string): NextConfig {
     // A validation build must never overwrite the live development server's
     // route manifest. Sharing `.next` made every `/api/*` route return the
     // framework 404 page until the dev process was restarted.
-    distDir: phase === PHASE_DEVELOPMENT_SERVER ? ".next-dev" : ".next-build",
+    distDir: phase === PHASE_DEVELOPMENT_SERVER ? ".next-dev" : process.env.VERCEL ? ".next" : ".next-build",
     serverExternalPackages: ['pdf-parse', 'pdfjs-dist'],
     outputFileTracingExcludes: {
       '/*': ['.next-dev/**/*', '.next-build/cache/**/*', 'scratch/**/*', '../data/**/*', '../backend/server/data/**/*', 'public/generated_posters/**/*', '.env*'],

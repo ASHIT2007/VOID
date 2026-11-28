@@ -3,10 +3,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-const build = path.join(root, 'frontend', '.next-build');
+const distDirName = process.env.VERCEL ? '.next' : '.next-build';
+const build = path.join(root, 'frontend', distDirName);
 const normalize = value => process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
 const privateRoots = [
-  'data', 'backend/server/data', 'frontend/.next-dev', 'frontend/.next-build/cache',
+  'data', 'backend/server/data', 'frontend/.next-dev', `frontend/${distDirName}/cache`,
   'frontend/public/generated_posters', 'frontend/scratch',
   process.env.VOID_STORAGE_DIR, process.env.ATTACHMENT_STORAGE_DIR,
 ].filter(Boolean).map(value => normalize(path.resolve(root, value)));

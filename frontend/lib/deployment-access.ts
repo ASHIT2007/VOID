@@ -4,12 +4,12 @@ function equal(actual: string, expected: string): boolean {
   return timingSafeEqual(createHash('sha256').update(actual).digest(), createHash('sha256').update(expected).digest());
 }
 
-/** Private deployment perimeter. Supabase sign-in alone does not gate API routes. */
+/** Optional private deployment perimeter. Public deployments rely on Supabase account authentication. */
 export function requireDeploymentAccess(request: Request): Response | null {
+  if (process.env.VOID_DEPLOYMENT_ACCESS !== 'true') return null;
   const user = process.env.VOID_ACCESS_USER;
   const password = process.env.VOID_ACCESS_PASSWORD;
   const internal = process.env.VOID_INTERNAL_KEY;
-  if (!user && !password && process.env.NODE_ENV !== 'production') return null;
   if (!user || !password || password.length < 24 || !internal || internal.length < 32) {
     return Response.json({ error: 'Deployment access is not configured.' }, { status: 503 });
   }

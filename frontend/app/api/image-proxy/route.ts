@@ -1,9 +1,12 @@
 import { requireDeploymentAccess } from '@/lib/deployment-access';
+import { authenticatedMediaUser } from '@/lib/media-auth';
 import { safePublicFetch } from '@void/shared/safe-fetch.mjs';
 
 export async function GET(request: Request) {
   const denied = requireDeploymentAccess(request);
   if (denied) return denied;
+  const userId = await authenticatedMediaUser(request);
+  if (!userId) return new Response(null, { status: 401 });
   const url = new URL(request.url).searchParams.get('url');
   if (!url) return new Response('Missing URL', { status: 400 });
   try {

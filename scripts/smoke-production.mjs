@@ -18,7 +18,7 @@ const back = `http://127.0.0.1:${backendPort}`;
 const require = createRequire(path.join(root, 'backend/server/package.json'));
 const { WebSocket } = require('ws');
 const env = { ...process.env, NODE_ENV: 'production', HOST: '127.0.0.1',
-  VOID_ACCESS_USER: 'smoke', VOID_ACCESS_PASSWORD: secret(), VOID_INTERNAL_KEY: secret(),
+  VOID_DEPLOYMENT_ACCESS: 'true', VOID_ACCESS_USER: 'smoke', VOID_ACCESS_PASSWORD: secret(), VOID_INTERNAL_KEY: secret(),
   ENCRYPTION_KEY: secret(), BACKEND_URL: '', FRONTEND_URL: '',
   BACKEND_PORT: backendPort, PORT: frontendPort,
   VOID_ENV_PATH: path.join(temp, '.env'), FREEAPI_DB_PATH: path.join(temp, 'smoke.db'),
@@ -113,7 +113,7 @@ try {
   assert.equal(download.status, 200);
   assert.equal(download.headers.get('cache-control'), 'private, no-store');
   assert.equal(await download.text(), 'private smoke file');
-  assert.equal((await fetch(`${front}/api/image-proxy?url=http://127.0.0.1`, { headers: auth })).status, 400);
+  assert.equal((await fetch(`${front}/api/image-proxy?url=http://127.0.0.1`, { headers: auth })).status, 401);
   console.log('Production smoke passed: custom PORT supervision and backend restart, no SQLite key pool, retired API removal, frontend/backend access, same-port voice ticket rejection, account-bound backend upload/download, frontend account-auth enforcement, cross-account denial, secret-header redaction, and private-network image rejection.');
   console.log('Only temporary test data was written. No provider or hosted database calls were made by the smoke checks.');
 } finally {

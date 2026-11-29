@@ -9,6 +9,7 @@ const internal = 'test-internal-key-'.repeat(4);
 const password = 'test-access-password-'.repeat(3);
 beforeEach(() => {
   vi.stubEnv('NODE_ENV', 'production');
+  vi.stubEnv('VOID_DEPLOYMENT_ACCESS', 'true');
   vi.stubEnv('VOID_ACCESS_USER', 'operator');
   vi.stubEnv('VOID_ACCESS_PASSWORD', password);
   vi.stubEnv('VOID_INTERNAL_KEY', internal);
@@ -17,7 +18,12 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllEnvs());
 
 describe('production deployment perimeter', () => {
-  it('fails closed with missing configuration and refuses anonymous requests', () => {
+  it('allows public browser entry when private deployment access is disabled', () => {
+    vi.stubEnv('VOID_DEPLOYMENT_ACCESS', '');
+    expect(requireDeploymentAccess(new Request('https://void.example/'))).toBeNull();
+    expect(requireDeploymentAccess(new Request('https://void.example/api/chat'))).toBeNull();
+  });
+  it('fails closed with missing configuration and refuses anonymous requests when enabled', () => {
     const req = new Request('https://void.example/api/chat');
     expect(requireDeploymentAccess(req)?.status).toBe(401);
     vi.stubEnv('VOID_ACCESS_PASSWORD', '');

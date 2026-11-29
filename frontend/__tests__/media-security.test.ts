@@ -10,6 +10,7 @@ vi.mock('@/lib/deployment-access', () => ({ requireDeploymentAccess: () => null 
 import { authenticatedMediaUser, MEDIA_COOKIE } from '../lib/media-auth';
 import { PUT, DELETE } from '../app/api/auth/media/route';
 import { GET } from '../app/api/generated-image/[id]/route';
+import { GET as proxyGet } from '../app/api/image-proxy/route';
 import { storeGeneratedImage } from '../lib/generated-image-store';
 let root = '';
 beforeAll(async () => { root = await mkdtemp(path.join(tmpdir(), 'void-media-test-')); vi.stubEnv('VOID_STORAGE_DIR', root); });
@@ -39,6 +40,7 @@ describe('account-private media', () => {
     expect(response.headers.get('cache-control')).toBe('private, no-store');
     expect((await GET(new Request(url, { headers: { 'x-void-user-token': 'bob-token' } }), context)).status).toBe(404);
     expect((await GET(new Request(url), context)).status).toBe(401);
+    expect((await proxyGet(new Request('http://localhost/api/image-proxy?url=https://example.com/a.png'))).status).toBe(401);
     await expect(storeGeneratedImage(bytes, 'image/png', '../alice')).rejects.toThrow();
   });
 });

@@ -1,53 +1,23 @@
-# README screenshot slots
+# VOID Screenshots
 
-The main README reserves one visible image panel for every listed feature. Each panel currently uses `docs/images/screenshot-placeholder.svg`; these are placeholders, not screenshots of completed sessions.
+Screenshots stored in this folder are embedded directly in the root [README.md](../../README.md).
 
-To fill a slot:
+## Captured Screens
 
-1. Save the capture in this folder using the filename listed below. PNG is suggested; WebP or JPEG also works if you update the extension.
-2. Find the matching `<!-- Screenshot slot: ... -->` comment in the root README.
-3. Replace that section's image path with the capture path and change its alt text to describe the actual screen. Keep the blank lines around the image.
-4. Commit the screenshot and README update together.
+| File | Feature / View | Source |
+| --- | --- | --- |
+| `login.png` | Sign-in and remembered profile screen | Live deployment (`https://void-omega-puce.vercel.app`) |
+| `ai-providers.png` | Settings → AI Providers, routing modes, and voice/image/search sections | `/dev-settings-preview` |
+| `answers-and-charts.png` | Structured presentation brief and native bar chart | `/dev-answer-preview` |
+| `diagrams.png` | Colorful Mermaid decision flowchart and radial mind map | `/dev-diagram-preview` |
+| `presentation-preview.png` | Visual Design Studio presentation editor (6-slide editorial deck) | `/dev-presentation-preview` |
+| `visual-studio.png` | Visual Design Studio poster layout | `/dev-visual-check` |
+| `web-artifacts.png` | Artifact Canvas with interactive 3D Three.js HTML preview | `/dev-preview-check` |
+| `workspace-files.png` | Workspace → Files with generated `.xlsx`, `.pptx`, `.pdf`, and `.docx` files | `/dev-workspace-preview` |
+| `code-workspace.png` | Workspace → Code executing Python in the isolated Pyodide sandbox | `/dev-workspace-preview` |
+| `chat-history.png` | Recent Chats modal with search and conversation folders | `/dev-history-preview` |
 
-For example:
+## Updating Screenshots
 
-```md
-<!-- Screenshot slot: docs/screenshots/orchestration.png -->
-![VOID orchestration with researcher and answer-writer roles](docs/screenshots/orchestration.png)
-```
-
-Use readable captures with a consistent crop and aspect ratio. The README logo already selects the existing light or dark VOID mark to match GitHub's color scheme.
-
-## Reserved filenames
-
-| Feature | Filename |
-| --- | --- |
-| Email-first sign-in and profiles | `login.png` |
-| Bring your own AI providers | `ai-providers.png` |
-| Visual model orchestration | `orchestration.png` |
-| Your fallback sequence | `routing.png` |
-| Organized, responsive settings | `settings.png` |
-| Streaming answers and reasoning modes | `chat.png` |
-| Web, news and academic research | `web-research.png` |
-| Relevant web images | `web-images.png` |
-| Files and document-grounded answers | `attachments.png` |
-| Chat history, folders and snippets | `chat-history.png` |
-| Colorful flowcharts and Mermaid diagrams | `mermaid-flowcharts.png` |
-| Branch-colored mind maps | `mind-maps.png` |
-| Native charts and graphs | `charts.png` |
-| Image generation and source-image edits | `image-generation.png` |
-| Presentation previews and editing | `presentation-preview.png` |
-| PowerPoint downloads | `powerpoint-export.png` |
-| Selective presentation imagery | `presentation-images.png` |
-| Posters, infographics and visual editing | `visual-studio.png` |
-| Word documents and reports | `word-documents.png` |
-| Excel spreadsheets | `spreadsheets.png` |
-| PDF reports and forms | `pdf-reports.png` |
-| Websites and code artifacts | `web-artifacts.png` |
-| Configurable voice conversations | `voice-agent.png` |
-| Python and JavaScript workspace | `code-workspace.png` |
-| Local files and direct downloads | `workspace-files.png` |
-| Device memory and conversation recall | `memory.png` |
-| Usage, cost estimates and model inspection | `usage.png` |
-| Calculations and external lookups | `lookup-tools.png` |
-| Tool execution and permission controls | `tool-execution.png` |
+1. Save updated PNG/WebP captures in this directory using crisp `1280x800` captures.
+2. Verify all image links in `README.md` resolve cleanly and run `npm run check:repository` before committing.

@@ -2,7 +2,7 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="frontend/public/void%20logo%20white.png">
     <source media="(prefers-color-scheme: light)" srcset="frontend/public/void%20logo.png">
-    <img src="frontend/public/void%20logo.png" alt="VOID logo" width="128" height="128">
+    <img src="frontend/public/void%20logo.png" alt="VOID logo" width="120" height="120">
   </picture>
 </p>
 
@@ -11,366 +11,243 @@
 <p align="center"><strong>Your models. Your workflow. One workspace.</strong></p>
 
 <p align="center">
+  <a href="https://void-omega-puce.vercel.app"><strong>Live App (void-omega-puce.vercel.app)</strong></a> ·
   <a href="#features">Features</a> ·
-  <a href="#quick-start">Quick start</a> ·
-  <a href="docs/void-capabilities.md">Tools inventory</a> ·
-  <a href="docs/deployment-release.md">Deployment</a> ·
-  <a href="docs/screenshots/README.md">Screenshot guide</a>
+  <a href="#architecture">Architecture</a> ·
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#commands">Commands</a> ·
+  <a href="docs/void-capabilities.md">29-Tool Inventory</a>
 </p>
 
-VOID brings multi-model chat, research, visual creation and a device workspace into a single AI assistant. Connect your own providers, choose which model handles each stage, and turn answers into diagrams, images, presentations and real documents.
+<p align="center">
+  <img src="https://img.shields.io/badge/Next.js-16-black?logo=next.js" alt="Next.js 16">
+  <img src="https://img.shields.io/badge/React-19-149eca?logo=react&logoColor=white" alt="React 19">
+  <img src="https://img.shields.io/badge/TypeScript-5-3178c6?logo=typescript&logoColor=white" alt="TypeScript">
+  <img src="https://img.shields.io/badge/Express-5-222222?logo=express" alt="Express 5">
+  <img src="https://img.shields.io/badge/Supabase-Auth%20%26%20RLS-3ecf8e?logo=supabase&logoColor=white" alt="Supabase">
+</p>
 
-Built with **Next.js, React, TypeScript, Express and Supabase**. The latest update brings configurable orchestration and routing, a reorganized provider panel, smarter web media, preview-first presentations and colorful Mermaid rendering.
+**VOID** is a multi-model AI assistant and Bring-Your-Own-Key (BYOK) workspace that combines streaming chat, web & academic research, multi-agent orchestration, visual creation (diagrams, charts, slides, posters, and 3D/web artifacts), voice conversations, and an isolated browser workspace into a single application.
+
+> **Deployed URL:** [https://void-omega-puce.vercel.app](https://void-omega-puce.vercel.app)
+
+---
+
+## Why VOID?
+
+- **Bring your own providers, pay zero markups:** Connect OpenAI, Google Gemini, Anthropic, Groq, Mistral, OpenRouter, ElevenLabs, or any custom OpenAI-compatible endpoint. Credentials are encrypted with **AES-256-GCM** on the server and scoped strictly to your authenticated Supabase account.
+- **Orchestrate & route every turn:** Run in **Auto**, **Fast**, **Deep**, or **Manual** mode, assign specialist roles (`researcher`, `analyst`, `fact-checker`, `answer-writer`, or custom roles), and define ordered fallback chains.
+- **Create real deliverables, not just text:** Generate live Mermaid diagrams, radial mind maps, interactive Recharts visualizations, editable presentation decks, posters, standalone HTML/Three.js artifacts, and downloadable `.docx`, `.xlsx`, `.pptx`, and `.pdf` files.
+- **Local-first device workspace:** Execute Python (Pyodide) and JavaScript (QuickJS) in an isolated browser sandbox, inspect generated downloads, audit account-scoped IndexedDB memory, and track per-model token usage and estimated costs.
+
+---
 
 ## Features
 
-Every feature below includes a reserved screenshot panel. To add a real capture, upload it using the named slot and replace that section's placeholder image path. See the [screenshot guide](docs/screenshots/README.md).
+### Connect & Control
 
-### Connect and control
+#### Authentication & Remembered Profiles
 
-#### Email-first sign-in and profiles
+A dark space-themed sign-in experience supporting email and password authentication, password recovery, Google and GitHub OAuth, phone/SMS verification, and remembered returning-user profile avatars (OAuth and SMS require the corresponding Supabase provider configuration).
 
-A charcoal login page with VOID branding, email and password sign-in, password reset, Google and GitHub OAuth, and phone/SMS verification. Returning users can see their remembered profile photo on the same browser; OAuth and SMS require the corresponding Supabase provider setup.
+![VOID sign-in screen on the live deployment](docs/screenshots/login.png)
 
-<!-- Screenshot slot: docs/screenshots/login.png -->
-![Screenshot placeholder — Email-first sign-in and profiles](docs/images/screenshot-placeholder.svg)
+#### BYOK AI Providers, Orchestration & Routing
 
-<sub>Screenshot slot: <code>docs/screenshots/login.png</code></sub>
+Manage provider connections, discover available models, toggle per-connection capabilities, and configure **Auto / Fast / Deep / Manual** routing in one unified **Settings** panel. Collapsible sections keep **Voice Agent**, **Image generation**, and **Web search** cleanly organized alongside dedicated **Orchestration**, **Routing**, **Personalization**, **Display**, and **Account** tabs.
 
-#### Bring your own AI providers
+![VOID Settings panel showing connected AI providers, routing modes, and voice/image/search settings](docs/screenshots/ai-providers.png)
 
-Connect, test, refresh, enable or remove your own provider connections, discover their models, and choose the capabilities you use. Provider branding, masked keys and immediate switch feedback keep the panel clear; saved credentials are encrypted on the server. Supported adapters include OpenAI, Gemini, Anthropic, Groq, OpenRouter and custom OpenAI-compatible endpoints.
+---
 
-<!-- Screenshot slot: docs/screenshots/ai-providers.png -->
-![Screenshot placeholder — Bring your own AI providers](docs/images/screenshot-placeholder.svg)
+### Chat, Research & Visualization
 
-<sub>Screenshot slot: <code>docs/screenshots/ai-providers.png</code></sub>
+#### Streaming Answers, Research & Native Charts
 
-#### Visual model orchestration
+VOID streams structured Markdown responses with headings, tables, syntax-highlighted code, and KaTeX math. Integrated `web_search`, `web_fetch`, `news_search`, `academic_search`, and `image_search` tools ground answers with source citations and verified imagery, while numeric datasets render directly into native interactive charts (bar, horizontal bar, stacked bar, line, area, scatter, pie, donut, radar, funnel, gauge, timeline, treemap, and waterfall).
 
-Assign connected models to researcher, analyst, fact-checker, answer-writer or custom roles. The animated workflow highlights the primary model and runs specialist stages before the final writer. One model handles every role by default; a model can take several roles, and multiple models can share a provider connection.
+![VOID structured presentation brief and native bar chart visualization](docs/screenshots/answers-and-charts.png)
 
-<!-- Screenshot slot: docs/screenshots/orchestration.png -->
-![Screenshot placeholder — Visual model orchestration](docs/images/screenshot-placeholder.svg)
+#### Colorful Flowcharts & Branch-Colored Mind Maps
 
-<sub>Screenshot slot: <code>docs/screenshots/orchestration.png</code></sub>
+Flowcharts, decision trees, sequence diagrams, and radial mind maps render inline as crisp, transparent SVGs with zoom controls, reset, inspectable Mermaid source, and one-click SVG export.
 
-#### Your fallback sequence
+![VOID Mermaid decision flowchart and branch-colored radial mind map](docs/screenshots/diagrams.png)
 
-Choose the primary model and order the connected models that may take over when an eligible route fails. A single-model setup starts with no automatic fallback. Add more models from an existing provider or connect another key, then reorder the chain in the Routing tab.
+---
 
-<!-- Screenshot slot: docs/screenshots/routing.png -->
-![Screenshot placeholder — Your fallback sequence](docs/images/screenshot-placeholder.svg)
+### Visual Studio & Artifacts
 
-<sub>Screenshot slot: <code>docs/screenshots/routing.png</code></sub>
+#### Presentation Studio & PowerPoint Export
 
-#### Organized, responsive settings
+Requests for presentations or slide decks open an interactive multi-page **Visual Design Studio** featuring chapter navigation, editorial design themes, layout & image regeneration, undo/redo, element editing, full-screen presentation mode, and export to **PDF** or **PowerPoint (`.pptx`)** with speaker notes. Explicitly asking for a `.pptx` download generates the PowerPoint file directly in chat.
 
-AI providers, orchestration and routing have dedicated tabs. Voice settings collapse beneath provider connections, with image-provider selection below them; General holds custom instructions. Minimal controls, light/dark appearance, saved workflow drafts and reduced-motion support keep configuration manageable.
+![VOID Presentation Studio displaying a 6-slide editorial timeline deck](docs/screenshots/presentation-preview.png)
 
-<!-- Screenshot slot: docs/screenshots/settings.png -->
-![Screenshot placeholder — Organized, responsive settings](docs/images/screenshot-placeholder.svg)
+#### Posters & Infographics
 
-<sub>Screenshot slot: <code>docs/screenshots/settings.png</code></sub>
+Generate structured posters and infographics with cohesive typography, bulleted highlights, timelines, and topic-aware visual layouts.
 
-### Chat and research
+![VOID Visual Studio poster layout for The Global Conflict](docs/screenshots/visual-studio.png)
 
-#### Streaming answers and reasoning modes
+#### Interactive Web & 3D Code Artifacts
 
-Write, code, translate, summarize and reason with connected models in Auto, Fast, Deep or Manual mode. Responses support headings, lists, tables, syntax-highlighted code and mathematical notation, with progress and execution details alongside the answer.
+Build standalone responsive HTML/CSS/JavaScript and Three.js 3D previews inside an isolated **Artifact Canvas** with **Preview / Code** switching, Desktop/Tablet/Mobile viewport toggles, copy, and direct HTML download.
 
-<!-- Screenshot slot: docs/screenshots/chat.png -->
-![Screenshot placeholder — Streaming answers and reasoning modes](docs/images/screenshot-placeholder.svg)
+![VOID Artifact Canvas rendering an interactive 3D Three.js preview](docs/screenshots/web-artifacts.png)
 
-<sub>Screenshot slot: <code>docs/screenshots/chat.png</code></sub>
+---
 
-#### Web, news and academic research
+### Device Workspace & Organization
 
-Search the web, read public pages and follow sources with citations. Recent queries use freshness windows and source ranking; Deep mode can divide research into specialist work. If fresh evidence is unavailable, VOID reports that limitation rather than presenting background reference pages as a current update.
+#### Document Generation & Local Files
 
-<!-- Screenshot slot: docs/screenshots/web-research.png -->
-![Screenshot placeholder — Web, news and academic research](docs/images/screenshot-placeholder.svg)
+Create genuine **Word (`.docx`)**, **Excel (`.xlsx` with formulas and native charts)**, **PowerPoint (`.pptx`)**, and **PDF** files directly on your device. All generated files are collected in the **Workspace → Files** tab with search, type filtering, local file reading, and one-click downloads.
 
-<sub>Screenshot slot: <code>docs/screenshots/web-research.png</code></sub>
+![VOID Workspace Files tab showing generated XLSX, PPTX, PDF, and DOCX files](docs/screenshots/workspace-files.png)
 
-#### Relevant web images
+#### Isolated Python & JavaScript Sandbox
 
-A semantic intent gate decides whether pictures belong in the answer, extracts a concrete subject and checks candidate imagery against the final response. Explicit photo requests and relevant visual subjects can receive verified images; conversational, assistant-identity, coding and abstract questions omit them.
+Run Python (**Pyodide**) or JavaScript (**QuickJS**) directly in an isolated, disposable browser worker with standard library support, a 30-second execution limit, no host filesystem access, and instant script saving to Workspace Files.
 
-<!-- Screenshot slot: docs/screenshots/web-images.png -->
-![Screenshot placeholder — Relevant web images](docs/images/screenshot-placeholder.svg)
+![VOID Workspace Code tab executing Python in an isolated browser runtime](docs/screenshots/code-workspace.png)
 
-<sub>Screenshot slot: <code>docs/screenshots/web-images.png</code></sub>
+#### Recent Chats, Voice & Device Memory
 
-#### Files and document-grounded answers
+Browse and search conversations in the **Recent Chats** overlay with folders and device-saved pins, manage local account-scoped memories in **Workspace → Memory**, and inspect per-model token counts and custom rate estimates in **Workspace → Usage**. VOID also supports automatic multilingual voice conversations (including Hindi and Hinglish via Whisper/Deepgram STT and ElevenLabs TTS).
 
-Ask questions about uploaded text, code, PDFs, Word documents, PowerPoint decks, spreadsheets and images. Extraction and supported vision/OCR help ground the answer in the supplied material; available image and scanned-document understanding depends on the connected model.
+![VOID Recent Chats overlay with search and conversation folders](docs/screenshots/chat-history.png)
 
-<!-- Screenshot slot: docs/screenshots/attachments.png -->
-![Screenshot placeholder — Files and document-grounded answers](docs/images/screenshot-placeholder.svg)
+---
 
-<sub>Screenshot slot: <code>docs/screenshots/attachments.png</code></sub>
+## Built-in Tool Ecosystem
 
-#### Chat history, folders and snippets
+VOID registers **29 function tools** across research, media, computation, visualization, memory, and document generation:
 
-Find recent conversations, search history, pin chats, organize folders and save useful snippets. Account chat history and local workspace files remain separate, so you can navigate discussions without losing track of their outputs.
+| Category | Registered Tools |
+| --- | --- |
+| **Research & Web** | `web_search`, `web_fetch`, `news_search`, `academic_search`, `image_search` |
+| **Visuals & Charts** | `render_diagram`, `render_chart`, `generate_image`, `edit_image` |
+| **Documents & Files** | `generate_document`, `generate_spreadsheet`, `generate_presentation`, `generate_pdf`, `file_read`, `file_write` |
+| **Workspace & Recall** | `code_execution`, `memory_set`, `memory_get`, `memory_list`, `memory_delete`, `conversation_search` |
+| **Data & Utilities** | `calculator`, `weather_fetch`, `currency_convert`, `stock_quote`, `maps_search` |
+| **System & Telemetry** | `tool_search`, `usage_tracker`, `provider_router` |
 
-<!-- Screenshot slot: docs/screenshots/chat-history.png -->
-![Screenshot placeholder — Chat history, folders and snippets](docs/images/screenshot-placeholder.svg)
+See the full specification in [docs/void-capabilities.md](docs/void-capabilities.md).
 
-<sub>Screenshot slot: <code>docs/screenshots/chat-history.png</code></sub>
+---
 
-### Create and visualize
+## Architecture
 
-#### Colorful flowcharts and Mermaid diagrams
+VOID is organized as an npm workspace monorepo with three active packages:
 
-Create process flows, decision branches, sequences and other supported Mermaid diagrams directly in chat or the artifact canvas. Restrained colors, multiline labels, transparent surfaces, fit-to-width, zoom, source inspection and SVG export make diagrams readable and reusable.
+1. **Frontend (`frontend/`)**: Next.js 16 + React 19 UI, Supabase Auth integration, API routes (`/api/chat`, `/api/ai/*`, `/api/voice/*`, `/api/generate-image`, `/api/attachments`), Artifact Canvas, Visual Design Studio, and the browser Workspace (IndexedDB + Pyodide/QuickJS sandbox workers).
+2. **Agent Backend (`backend/server/`, `@void/agent-server`)**: Express 5 SSE streaming agent engine, provider adapters (OpenAI-compatible, native Gemini, native Anthropic), tool execution loop, orchestration/fallback router, and WebSocket voice relay.
+3. **Shared Contracts (`shared/`, `@void/shared`)**: Shared TypeScript/ESM schemas and helpers for tool protocols, routing, execution config, diagram contracts, chat intent detection, and personalization.
 
-<!-- Screenshot slot: docs/screenshots/mermaid-flowcharts.png -->
-![Screenshot placeholder — Colorful flowcharts and Mermaid diagrams](docs/images/screenshot-placeholder.svg)
+All user-supplied API keys are encrypted at rest in Supabase using `ENCRYPTION_KEY` (AES-256-GCM) with service-role-only RLS policies, and internal Next.js ↔ Express calls are authenticated with `VOID_INTERNAL_KEY`. See [docs/byok-architecture.md](docs/byok-architecture.md) for details.
 
-<sub>Screenshot slot: <code>docs/screenshots/mermaid-flowcharts.png</code></sub>
+---
 
-#### Branch-colored mind maps
+## Quick Start
 
-Turn a topic into a radial hierarchy with a contrasting root and distinct branch colors in light or dark mode. Mermaid and supported JSON mind maps use the same renderer, and one response can contain both a flowchart and a mind map.
+### Prerequisites
 
-<!-- Screenshot slot: docs/screenshots/mind-maps.png -->
-![Screenshot placeholder — Branch-colored mind maps](docs/images/screenshot-placeholder.svg)
+- **Node.js 24.13+ (`24.x`)**
+- **npm `11.x`**
+- A **Supabase** project (Auth + Postgres)
 
-<sub>Screenshot slot: <code>docs/screenshots/mind-maps.png</code></sub>
-
-#### Native charts and graphs
-
-Build numeric bar, line, area, scatter, pie and donut charts, along with the other supported native chart layouts. Numerical axes, category colors, labels and data-driven rendering keep the visualization tied to its values; node/edge graph data can also render through Mermaid.
-
-<!-- Screenshot slot: docs/screenshots/charts.png -->
-![Screenshot placeholder — Native charts and graphs](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/charts.png</code></sub>
-
-#### Image generation and source-image edits
-
-Choose an image-capable model in AI Providers to generate visuals or edit a selected source image when that provider supports editing. Generation shows the model used and reports missing keys, quota failures or unsupported operations clearly.
-
-<!-- Screenshot slot: docs/screenshots/image-generation.png -->
-![Screenshot placeholder — Image generation and source-image edits](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/image-generation.png</code></sub>
-
-#### Presentation previews and editing
-
-Requests for a PPT, presentation or slide deck open the presentation workflow and editable visual preview by default. Structured slides, varied layouts, notes and completeness checks help produce a coherent deck. An explicit preview request keeps the preview even when PowerPoint is mentioned.
-
-<!-- Screenshot slot: docs/screenshots/presentation-preview.png -->
-![Screenshot placeholder — Presentation previews and editing](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/presentation-preview.png</code></sub>
-
-#### PowerPoint downloads
-
-Ask explicitly for PowerPoint or PPTX without requesting a preview to create a real downloadable .pptx file. The file workflow supports slide content, speaker notes and native charts, and returns a factual title, slide count and download in chat.
-
-<!-- Screenshot slot: docs/screenshots/powerpoint-export.png -->
-![Screenshot placeholder — PowerPoint downloads](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/powerpoint-export.png</code></sub>
-
-#### Selective presentation imagery
-
-The presentation studio uses a connected image-generation model for planned visual slots and web references where real imagery is needed. Without an image key, suitable slots can use relevant web images. Text, diagrams and charts retain native layouts; failed generation is labeled in the image slot and can be retried.
-
-<!-- Screenshot slot: docs/screenshots/presentation-images.png -->
-![Screenshot placeholder — Selective presentation imagery](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/presentation-images.png</code></sub>
-
-#### Posters, infographics and visual editing
-
-Generate structured posters and infographics with editable layouts and supporting visuals. The visual studio preserves topic context for follow-up edits and uses the configured image pipeline for generation or compositing.
-
-<!-- Screenshot slot: docs/screenshots/visual-studio.png -->
-![Screenshot placeholder — Posters, infographics and visual editing](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/visual-studio.png</code></sub>
-
-#### Word documents and reports
-
-Create actual DOCX files with styled headings, paragraphs, lists, tables and supported embedded images. Structured reports also have a visual document editor with Word and PDF export.
-
-<!-- Screenshot slot: docs/screenshots/word-documents.png -->
-![Screenshot placeholder — Word documents and reports](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/word-documents.png</code></sub>
-
-#### Excel spreadsheets
-
-Create actual XLSX workbooks with multiple sheets, styled headers, typed cells, formulas, cached numeric results and supported native charts. Requested spreadsheets return a device download directly in the conversation.
-
-<!-- Screenshot slot: docs/screenshots/spreadsheets.png -->
-![Screenshot placeholder — Excel spreadsheets](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/spreadsheets.png</code></sub>
-
-#### PDF reports and forms
-
-Create paginated PDFs with headings, paragraphs, tables and supported text form fields. Requested document downloads use real format generators and remain available in the account/browser that created them.
-
-<!-- Screenshot slot: docs/screenshots/pdf-reports.png -->
-![Screenshot placeholder — PDF reports and forms](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/pdf-reports.png</code></sub>
-
-#### Websites and code artifacts
-
-Generate responsive HTML, CSS and JavaScript artifacts, inspect them in an isolated preview, edit their source and download the result. Artifact generation produces a local preview; publishing a website is a separate deployment step.
-
-<!-- Screenshot slot: docs/screenshots/web-artifacts.png -->
-![Screenshot placeholder — Websites and code artifacts](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/web-artifacts.png</code></sub>
-
-### Voice and device workspace
-
-#### Configurable voice conversations
-
-Select a native realtime connection or a modular pipeline with separate conversation, speech-to-text and text-to-speech models. Stream spoken replies and use automatic language handling, including Hindi and Hinglish where supported by the selected services.
-
-<!-- Screenshot slot: docs/screenshots/voice-agent.png -->
-![Screenshot placeholder — Configurable voice conversations](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/voice-agent.png</code></sub>
-
-#### Python and JavaScript workspace
-
-Run Python or JavaScript in an isolated, disposable browser runtime from the sidebar Workspace. Results appear in the Code panel with bounded execution; the sandbox uses standard libraries and does not grant access to the host filesystem.
-
-<!-- Screenshot slot: docs/screenshots/code-workspace.png -->
-![Screenshot placeholder — Python and JavaScript workspace](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/code-workspace.png</code></sub>
-
-#### Local files and direct downloads
-
-Read a file you select, create text/code/CSV files, and inspect generated downloads in the Files panel. Office and PDF generation can run directly from chat without opening Workspace; important local downloads can be saved to your device.
-
-<!-- Screenshot slot: docs/screenshots/workspace-files.png -->
-![Screenshot placeholder — Local files and direct downloads](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/workspace-files.png</code></sub>
-
-#### Device memory and conversation recall
-
-Store, retrieve, audit and delete account-scoped memories on this device, with approval for memory changes. Local workspace memory stays in the browser; session conversation search can recall messages from a known active agent session.
-
-<!-- Screenshot slot: docs/screenshots/memory.png -->
-![Screenshot placeholder — Device memory and conversation recall](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/memory.png</code></sub>
-
-#### Usage, cost estimates and model inspection
-
-Inspect model-level token records, enter your own input/output rates and view estimated conversation costs. VOID distinguishes provider-reported counts from estimates, leaves cost unknown when rates are missing, and lets you inspect connected capabilities or approve a model override for the next turn.
-
-<!-- Screenshot slot: docs/screenshots/usage.png -->
-![Screenshot placeholder — Usage, cost estimates and model inspection](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/usage.png</code></sub>
-
-#### Calculations and external lookups
-
-Use the registered calculator, weather, exchange-rate, stock-quote and place/address lookup tools when the task needs them. These complement research and reasoning; external lookups depend on their configured services and availability.
-
-<!-- Screenshot slot: docs/screenshots/lookup-tools.png -->
-![Screenshot placeholder — Calculations and external lookups](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/lookup-tools.png</code></sub>
-
-#### Tool execution and permission controls
-
-VOID registers 29 function tools, validates their arguments, supports native and compatible text-form tool calls, and reuses completed reads. Device results are tied to their authenticated owner; sensitive workspace actions retain approval, and execution traces show the work behind the answer.
-
-<!-- Screenshot slot: docs/screenshots/tool-execution.png -->
-![Screenshot placeholder — Tool execution and permission controls](docs/images/screenshot-placeholder.svg)
-
-<sub>Screenshot slot: <code>docs/screenshots/tool-execution.png</code></sub>
-
-## Quick start
-
-Use **Node.js 24.13+ (24.x)** and **npm 11.x**. From the repository root:
+### 1. Clone and install dependencies
 
 ```sh
+git clone https://github.com/ASHIT2007/VOID.git
+cd VOID
 npm ci
-cp .env.example .env
-cp frontend/.env.example frontend/.env.local
-npm run dev
 ```
 
-On PowerShell, use `Copy-Item` in place of `cp`. The frontend runs at `http://localhost:3000`; the supervised agent backend uses loopback port `3001`.
+### 2. Configure environment variables
 
-Before signing in:
+```sh
+cp .env.example .env
+cp frontend/.env.example frontend/.env.local
+```
 
-1. Configure the Supabase project URL and anon key using the environment templates. Enable the OAuth/SMS providers you want and add your local or deployed authentication redirect URLs.
-2. Apply the supplied application, BYOK, provider-orchestration and voice migrations in filename order, with the required storage policies. Follow the [setup and deployment guide](docs/deployment-release.md).
-3. Set `SUPABASE_SERVICE_ROLE_KEY` on the Next.js server, and use the same 64-character hexadecimal `ENCRYPTION_KEY` and random `VOID_INTERNAL_KEY` on Next.js and Express. These values stay server-only.
-4. Sign in, open **Settings → AI Providers**, connect your keys, and choose a primary model. Add optional roles in **Orchestration** and fallbacks in **Routing**.
-5. Configure `TAVILY_API_KEY` for web search and image retrieval. Voice and image creation use their connected providers; configure only the services you intend to use.
+> On Windows PowerShell, use `Copy-Item` instead of `cp`.
 
-Generate a server secret with:
+Generate separate 64-character hex secrets for `ENCRYPTION_KEY` and `VOID_INTERNAL_KEY`:
 
 ```sh
 node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-Generate separate values for encryption and internal access. Production also requires the private deployment username/password settings described in the deployment guide. The environment examples list supported integrations; real `.env` files remain outside Git.
+Then configure:
+
+1. **Supabase URL & Keys:** Set `NEXT_PUBLIC_SUPABASE_URL`, `NEXT_PUBLIC_SUPABASE_ANON_KEY`, and server-only `SUPABASE_SERVICE_ROLE_KEY`. Configure your local/deployed auth redirect URLs and any OAuth/SMS providers in Supabase.
+2. **Database Migrations:** Apply the SQL files in `backend/supabase/migrations/` in filename order (see [docs/deployment-release.md](docs/deployment-release.md)).
+3. **Shared Server Secrets:** Use the same `ENCRYPTION_KEY` and `VOID_INTERNAL_KEY` on both Next.js and Express.
+4. **Optional Services:** Add `TAVILY_API_KEY` for web search and image retrieval; connect AI, voice, and image keys inside **Settings → AI Providers** after signing in.
+
+### 3. Run the development server
+
+```sh
+npm run dev
+```
+
+- **Frontend:** `http://localhost:3000`
+- **Supervised Agent Backend:** `http://127.0.0.1:3001`
+
+---
 
 ## Commands
 
 | Command | Purpose |
 | --- | --- |
-| `npm run dev` | Start the frontend and supervised backend |
-| `npm run build` | Build Next.js and compile the agent server |
+| `npm run dev` | Start the Next.js frontend and supervised Express agent backend |
+| `npm run build` | Build Next.js and compile the TypeScript agent server |
 | `npm test` | Run backend unit and integration tests |
-| `npm run test:frontend` | Run frontend auth, provider, routing, chat, media, diagram and workspace tests |
-| `npm run test:database` | Verify migrations and database access boundaries with PGlite |
-| `npm run test:production` | Smoke-test the built app and production security |
-| `npm run check:repository` | Check tracked/staged files for common secrets and generated data |
+| `npm run test:frontend` | Run frontend Vitest suite (auth, routing, chat, media, diagrams, workspace) |
+| `npm run test:database` | Verify Supabase migrations and RLS boundaries with PGlite |
+| `npm run test:production` | Smoke-test the built production app and security boundaries |
+| `npm run check:repository` | Scan tracked/staged files for accidental secrets or generated artifacts |
 | `npm start` | Start the built frontend and backend together |
-| `npm run start:frontend` | Start only the built Next.js service |
-| `npm run start:backend` | Start only the built agent server |
+| `npm run start:frontend` | Start only the built Next.js frontend |
+| `npm run start:backend` | Start only the built Express backend |
 
-## Repository layout
+---
 
-| Directory | Role |
+## Repository Layout
+
+| Directory | Description |
 | --- | --- |
-| `frontend/` | Next.js interface, API routes and browser workspace |
-| `backend/server/` | Express agent engine, tools, providers and tests |
-| `backend/supabase/` | Application schema, storage and provider migrations |
-| `shared/` | Shared types and contracts for routing, diagrams, files and tools |
-| `scripts/` | Supervision, runtime preparation and verification |
-| `docs/` | Architecture, deployment, capabilities, notices and screenshot slots |
+| `frontend/` | Next.js 16 web app, API routes, Visual Design Studio, and browser Workspace |
+| `backend/server/` | Express 5 agent engine, 29 tools, provider adapters, and backend test suite |
+| `backend/supabase/` | SQL schema, private storage policies, and BYOK/orchestration migrations |
+| `shared/` | Shared contracts for routing, tool protocols, diagrams, and personalization |
+| `scripts/` | Process supervisor (`app-supervisor.mjs`), sandbox preparation, and verification |
+| `docs/` | Architecture, deployment, capabilities, verification notes, and screenshots |
 | `desktop-agent/` | Optional standalone Windows Python voice assistant |
 | `workers/` | Optional image-worker source |
 
-The active npm workspaces are `frontend`, `backend/server` and `shared`. The legacy dashboard, duplicate FreeLLMAPI checkout and alternate UI scaffold are retired; the application no longer initializes a shared SQLite key pool.
+---
 
-## Deployment and verification
+## Deployment
 
-See the [release deployment guide](docs/deployment-release.md) for Docker, persistent Node hosting, HTTPS, Supabase, credentials and storage. The supervisor honors the frontend `PORT`, keeps `BACKEND_PORT` internal and supervises backend restarts.
+- **Live Deployment:** [https://void-omega-puce.vercel.app](https://void-omega-puce.vercel.app)
+- **Self-Hosting & Production:** Full instructions for Docker Compose + Caddy HTTPS, Railway/Render/PaaS hosting, split frontend/backend deployments, persistent storage volumes, and optional deployment Basic auth (`VOID_ACCESS_USER` / `VOID_ACCESS_PASSWORD`) are documented in [docs/deployment.md](docs/deployment.md) and [docs/deployment-release.md](docs/deployment-release.md).
 
-The current release is designed for a **trusted private instance**. Provider access, quotas, charges, languages and supported operations depend on the accounts you configure. Workspace files, memories and usage records remain local to the creating browser/account; Supabase chat history is separate. Download important local outputs.
-
-Recent verification includes **186 frontend tests**, **594 backend tests**, production builds, database migration/access tests, a production smoke test and repository credential checks. GitHub Actions also checks the deployment image. See [verification notes](docs/verification.md) and the [architecture guide](docs/byok-architecture.md).
+---
 
 ## Documentation
 
-- [Complete capabilities and 29-tool inventory](docs/void-capabilities.md)
-- [Provider, orchestration and storage architecture](docs/byok-architecture.md)
-- [Deployment overview](docs/deployment.md)
-- [Release setup and deployment](docs/deployment-release.md)
-- [Screenshot upload guide](docs/screenshots/README.md)
-- [Verification notes](docs/verification.md)
+- [Capabilities & 29-Tool Inventory](docs/void-capabilities.md)
+- [BYOK, Orchestration & Storage Architecture](docs/byok-architecture.md)
+- [Deployment Overview](docs/deployment.md)
+- [Release Setup & Production Guide](docs/deployment-release.md)
+- [Verification Notes](docs/verification.md)
+- [Screenshots Index](docs/screenshots/README.md)
+
+---
 
 ## Attribution
 
-The agent server and shared components include code derived from FreeLLMAPI. Its MIT notice is preserved in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Bundled runtime license notices are in [docs/licenses](docs/licenses). No additional license is granted here for VOID-specific code.
+The agent server and shared components include code derived from FreeLLMAPI (MIT License preserved in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). Bundled browser runtime license notices for Pyodide and QuickJS live in [docs/licenses](docs/licenses). No additional license is granted here for VOID-specific code.

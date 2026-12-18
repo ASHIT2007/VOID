@@ -331,4 +331,78 @@ describe('GoogleProvider', () => {
     expect(toolDeltas[0].function.arguments).toBe('{"city":"Karachi"}');
     expect(chunks[chunks.length - 1].choices[0].finish_reason).toBe('tool_calls');
   });
+
+  it('maps reasoning_effort to thinkingConfig for Gemini 3 and Gemini 2.5 without starving output tokens', async () => {
+    const bodies: any[] = [];
+    vi.spyOn(global, 'fetch').mockImplementation(async (_url, init) => {
+      bodies.push(JSON.parse(String((init as any).body)));
+      return {
+        ok: true,
+        json: () => Promise.resolve({
+          candidates: [{ content: { parts: [{ text: 'ok' }] }, finishReason: 'STOP' }],
+          usageMetadata: { promptTokenCount: 1, candidatesTokenCount: 1, totalTokenCount: 2 },
+        }),
+      } as any;
+    });
+
+    await provider.chatCompletion('k', [{ role: 'user', content: 'Hi' }], 'gemini-3-pro', { reasoning_effort: 'low', max_tokens: 1200 });
+    await provider.chatCompletion('k', [{ role: 'user', content: 'Hi' }], 'gemini-3-pro', { reasoning_effort: 'high', max_tokens: 8000 });
+    await provider.chatCompletion('k', [{ role: 'user', content: 'Hi' }], 'gemini-3-pro', { reasoning_effort: 'max', max_tokens: 16000 });
+    await provider.chatCompletion('k', [{ role: 'user', content: 'Hi' }], 'gemini-2.5-flash', { reasoning_effort: 'low', max_tokens: 1200 });
+    await provider.chatCompletion('k', [{ role: 'user', content: 'Hi' }], 'gemini-2.5-pro', { reasoning_effort: 'low', max_tokens: 1200 });
+    await provider.chatCompletion('k', [{ role: 'user', content: 'Hi' }], 'gemini-2.5-pro', { reasoning_effort: 'medium', max_tokens: 3600 });
+    await provider.chatCompletion('k', [{ role: 'user', content: 'Hi' }], 'gemini-2.5-pro', { reasoning_effort: 'high', max_tokens: 8000 });
+    await provider.chatCompletion('k', [{ role: 'user', content: 'Hi' }], 'gemini-2.5-pro', { reasoning_effort: 'max', max_tokens: 16000 });
+    await provider.chatCompletion('k', [{ role: 'user', content: 'Hi' }], 'gemini-2.5-pro', { max_tokens: 2048 });
+
+    expect(bodies[0].generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'low', includeThoughts: false });
+    expect(bodies[1].generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'high', includeThoughts: true });
+    expect(bodies[2].generationConfig.thinkingConfig).toEqual({ thinkingLevel: 'HIGH', includeThoughts: true });
+    expect(bodies[2].generationConfig.maxOutputTokens).toBeGreaterThanOrEqual(32768);
+    expect(bodies[3].generationConfig.thinkingConfig).toEqual({ thinkingBudget: 0, includeThoughts: false });
+    expect(bodies[3].generationConfig.maxOutputTokens).toBe(1200);
+    expect(bodies[4].generationConfig.thinkingConfig).toEqual({ thinkingBudget: 128, includeThoughts: false });
+    expect(bodies[4].generationConfig.maxOutputTokens).toBeGreaterThanOrEqual(128 + 2048);
+    expect(bodies[5].generationConfig.thinkingConfig).toEqual({ thinkingBudget: 4096, includeThoughts: true });
+    expect(bodies[5].generationConfig.maxOutputTokens).toBeGreaterThanOrEqual(4096 + 3600);
+    expect(bodies[6].generationConfig.thinkingConfig).toEqual({ thinkingBudget: 12288, includeThoughts: true });
+    expect(bodies[6].generationConfig.maxOutputTokens).toBeGreaterThanOrEqual(12288 + 8000);
+    expect(bodies[7].generationConfig.thinkingConfig).toEqual({ thinkingBudget: 24576, includeThoughts: true });
+    expect(bodies[7].generationConfig.maxOutputTokens).toBeGreaterThanOrEqual(24576 + 16000);
+    expect(bodies[8].generationConfig.thinkingConfig).toBeUndefined();
+  });
+
+  it('separates thought parts into reasoning_content in both chatCompletion and streamChatCompletion', async () => {
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce({
+      ok: true,
+      json: () => Promise.resolve({
+        candidates: [{
+          content: {
+            parts: [
+              { text: 'Private chain of thought.', thought: true },
+              { text: 'Visible answer.' },
+            ],
+          },
+          finishReason: 'STOP',
+        }],
+        usageMetadata: { promptTokenCount: 5, candidatesTokenCount: 5, totalTokenCount: 10 },
+      }),
+    } as any);
+
+    const res = await provider.chatCompletion('k', [{ role: 'user', content: 'Explain' }], 'gemini-2.5-pro', { reasoning_effort: 'high' });
+    expect(res.choices[0].message.content).toBe('Visible answer.');
+    expect((res.choices[0].message as any).reasoning_content).toBe('Private chain of thought.');
+
+    vi.spyOn(global, 'fetch').mockResolvedValueOnce(sseResponse([
+      'data: {"candidates":[{"content":{"parts":[{"text":"Step 1","thought":true}]}}]}\n\n',
+      'data: {"candidates":[{"content":{"parts":[{"text":"Final"}]}}]}\n\n',
+      'data: {"candidates":[{"content":{"parts":[]},"finishReason":"STOP"}]}\n\n',
+    ]));
+
+    const chunks = await collect(provider.streamChatCompletion('k', [{ role: 'user', content: 'Explain' }], 'gemini-2.5-pro', { reasoning_effort: 'high' }));
+    expect((chunks[0].choices[0].delta as any).reasoning_content).toBe('Step 1');
+    expect(chunks[0].choices[0].delta.content).toBeUndefined();
+    expect(chunks[1].choices[0].delta.content).toBe('Final');
+    expect((chunks[1].choices[0].delta as any).reasoning_content).toBeUndefined();
+  });
 });

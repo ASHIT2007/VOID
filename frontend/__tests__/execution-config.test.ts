@@ -48,6 +48,12 @@ describe('saved execution contract', () => {
     expect(reconcileExecutionConfig(config, [primary]).fallbackModelIds).toEqual([]);
     expect(reconcileExecutionConfig(config, [primary, second]).fallbackModelIds).toEqual([second]);
   });
+  it('accepts classic single-model mode with empty roles and fallbacks', () => {
+    const parsed = parseExecutionConfig({ ...defaultExecutionConfig(primary), executionMode: 'single', roles: [], fallbackModelIds: [] });
+    expect(parsed.executionMode).toBe('single');
+    expect(parsed.roles).toEqual([]);
+    expect(parsed.fallbackModelIds).toEqual([]);
+  });
   it('rejects duplicate fallbacks, ambiguous writers and empty custom instructions', () => {
     expect(() => parseExecutionConfig({ ...defaultExecutionConfig(primary), fallbackModelIds: [primary] })).toThrow(/distinct/);
     expect(() => parseExecutionConfig({ ...defaultExecutionConfig(primary), fallbackModelIds: [second, second] })).toThrow(/distinct/);

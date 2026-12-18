@@ -84,7 +84,7 @@ function ActivityIcon({ activity }: { activity: ProgressActivity }) {
           initial={reducedMotion ? false : { opacity: 0, y: 2, scale: 0.9 }}
           animate={{ opacity: 1, y: 0, scale: 1 }}
           exit={{ opacity: 0, y: reducedMotion ? 0 : -2, scale: reducedMotion ? 1 : 0.9 }}
-          transition={{ duration: reducedMotion ? 0 : 0.22, ease: "easeInOut" }}
+          transition={{ duration: reducedMotion ? 0 : 0.14, ease: "easeOut" }}
         >
           <ActivityGlyph activity={activity} />
           <span className={styles.shimmer}><ActivityGlyph activity={activity} /></span>
@@ -119,7 +119,7 @@ function DelayAwareLabel({ label }: { label: string }) {
             initial={reducedMotion ? false : { opacity: 0, y: 3 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: reducedMotion ? 0 : -3 }}
-            transition={{ duration: reducedMotion ? 0 : 0.2, ease: "easeInOut" }}
+            transition={{ duration: reducedMotion ? 0 : 0.12, ease: "easeOut" }}
             className="block whitespace-normal break-words text-[15px] font-medium leading-5 text-neutral-600 dark:text-neutral-300"
           >
             {currentLabel}
@@ -133,7 +133,7 @@ function DelayAwareLabel({ label }: { label: string }) {
 export function ImageGenerationLoader() {
   return (
     <div className="w-full py-3">
-      <span className="block w-full max-w-lg mx-auto aspect-square md:aspect-video rounded-2xl bg-gray-200 dark:bg-[#2A2A2A] border border-gray-100 dark:border-[#333]" />
+      <span className="void-skeleton block w-full max-w-lg mx-auto aspect-square md:aspect-video rounded-2xl border border-gray-100 dark:border-[#333]" />
     </div>
   );
 }

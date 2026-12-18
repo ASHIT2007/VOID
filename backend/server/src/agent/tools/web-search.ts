@@ -5,7 +5,8 @@ import { userSearchCredentials, searchCredentialAvailable, openSearchCredential,
 interface WebSearchArgs {
   query: string;
   maxResults?: number;
-  searchDepth?: 'basic' | 'advanced';
+  searchDepth?: 'basic' | 'advanced' | 'max';
+  exhaustive?: boolean;
   includeImages?: boolean;
   timeRange?: 'day' | 'week' | 'month' | 'year';
   topic?: 'general' | 'news';
@@ -18,8 +19,8 @@ const LOW_VALUE_IMAGE = /(?:placeholder|no[-_]?image|missing|default|blank|space
 const AUTHORITY_DOMAINS = /(?:\.gov|\.edu|\.ac\.|who\.int|un\.org|worldbank\.org|oecd\.org|nih\.gov|nasa\.gov|reuters\.com|apnews\.com|britannica\.com|wikipedia\.org)$/i;
 const LOW_VALUE_DOMAINS = /(?:^|\.)(?:facebook|instagram|tiktok|pinterest|quora|youtube|alibaba|fandom)\.com$/i;
 
-function boundedResults(value: number | undefined, fallback = 5): number {
-  return Math.max(1, Math.min(12, Number.isFinite(value) ? Number(value) : fallback));
+function boundedResults(value: number | undefined, fallback = 5, maxCap = 12): number {
+  return Math.max(1, Math.min(maxCap, Number.isFinite(value) ? Number(value) : fallback));
 }
 
 export function searchFreshness(query: string, news = false): { current: boolean; timeRange?: WebSearchArgs['timeRange'] } {
@@ -29,7 +30,7 @@ export function searchFreshness(query: string, news = false): { current: boolean
   return { current: false };
 }
 
-function focusedQueries(query: string): string[] {
+function focusedQueries(query: string, exhaustive = false): string[] {
   const clean = query.replace(/\s+/g, ' ').trim();
   const year = new Date().getFullYear();
   const variants = [clean];
@@ -40,7 +41,8 @@ function focusedQueries(query: string): string[] {
   }
   if (/\b(compare|versus|\bvs\b)\b/i.test(clean)) variants.push(`${clean} independent comparison evidence`);
   else variants.push(`${clean} expert analysis evidence`);
-  return [...new Set(variants)].slice(0, 3);
+  if (exhaustive) variants.push(`${clean} limitations edge cases criticism`);
+  return [...new Set(variants)].slice(0, exhaustive ? 4 : 3);
 }
 
 function resultScore(result: TavilyResult, query: string): number {
@@ -137,8 +139,8 @@ async function validatedImages(candidates: TavilyImage[], query: string, limit =
   return selected;
 }
 
-function formatResults(results: TavilyResult[], advanced: boolean): string {
-  const snippetLimit = advanced ? 700 : 400;
+function formatResults(results: TavilyResult[], advanced: boolean, exhaustive = false): string {
+  const snippetLimit = exhaustive ? 1100 : advanced ? 700 : 400;
   return results.map((result, index) => {
     const raw = (result.content || '').replace(/\s+/g, ' ').trim();
     let snippet = raw;
@@ -296,10 +298,14 @@ async function searchWikipediaWeb(query: string, limit: number): Promise<TavilyR
 
 async function searchBraveApi(credential: SearchCredential, query: string, limit: number, timeRange?: WebSearchArgs['timeRange']): Promise<TavilyResult[]> {
   const endpoint = new URL('https://api.search.brave.com/res/v1/web/search');
-  endpoint.searchParams.set('q', query.split(/\s+/).slice(0, 75).join(' ').slice(0, 600)); endpoint.searchParams.set('count', String(Math.min(20, limit * 2)));
+  endpoint.searchParams.set('q', query.split(/\s+/).slice(0, 75).join(' ').slice(0, 600));
+  endpoint.searchParams.set('count', String(Math.min(20, limit <= 3 ? limit + 2 : limit * 2)));
   if (timeRange) endpoint.searchParams.set('freshness', { day: 'pd', week: 'pw', month: 'pm', year: 'py' }[timeRange]);
   const response = await fetch(endpoint, { headers: { Accept: 'application/json', 'X-Subscription-Token': openSearchCredential(credential) }, signal: AbortSignal.timeout(8_000), redirect: 'error' });
-  if (!response.ok) { await response.body?.cancel(); markSearchFailure(credential, response.status); return []; }
+  if (!response.ok) {
+    await response.body?.cancel();
+    throw Object.assign(new Error(`Brave Search API error ${response.status}`), { status: response.status });
+  }
   const payload = await response.json() as { web?: { results?: Array<{ title?: string; url?: string; description?: string; page_age?: string }> } };
   return (payload.web?.results || []).map(item => ({ title: item.title, url: item.url, content: plainHtml(item.description || ''), page_age: item.page_age }));
 }
@@ -321,9 +327,9 @@ function withinFreshness(results: TavilyResult[], timeRange?: WebSearchArgs['tim
   });
 }
 
-function searchResult(results: TavilyResult[], advanced: boolean, provider: string, background = false): ToolResult {
+function searchResult(results: TavilyResult[], advanced: boolean, provider: string, background = false, exhaustive = false): ToolResult {
   const sources = results.map(result => ({ url: result.url!, title: result.title!, content: result.content || '' }));
-  return { content: `Search provider: ${provider}. Retrieved at ${new Date().toISOString()}. ${background ? 'Only background encyclopedia information is available; current facts have NOT been verified.' : 'Use source publication/update dates to assess currency; retrieval time alone does not establish freshness.'}\n\n${formatResults(results, advanced)}`, sources };
+  return { content: `Search provider: ${provider}. Retrieved at ${new Date().toISOString()}. ${background ? 'Only background encyclopedia information is available; current facts have NOT been verified.' : 'Use source publication/update dates to assess currency; retrieval time alone does not establish freshness.'}\n\n${formatResults(results, advanced, exhaustive)}`, sources };
 }
 
 export async function searchWeb(args: WebSearchArgs): Promise<ToolResult> {
@@ -331,8 +337,10 @@ export async function searchWeb(args: WebSearchArgs): Promise<ToolResult> {
   if (!query) return { content: 'A search query is required.', error: 'query_missing' };
   const credentials = userSearchCredentials();
   if (!credentials.length) return { content: 'Connect a search key in AI Providers → Web search to search the web.', error: 'search_key_missing', sources: [] };
-  const advanced = args.searchDepth === 'advanced';
-  const limit = boundedResults(args.maxResults, advanced ? 8 : 5);
+  const minimal = (args.searchDepth as string) === 'minimal';
+  const exhaustive = args.exhaustive === true || args.searchDepth === 'max';
+  const advanced = args.searchDepth === 'advanced' || exhaustive;
+  const limit = boundedResults(args.maxResults, exhaustive ? 12 : advanced ? 8 : minimal ? 3 : 5, exhaustive ? 16 : 12);
   const freshness = searchFreshness(query, args.topic === 'news');
   const timeRange = args.timeRange || freshness.timeRange;
   const current = freshness.current || Boolean(args.timeRange);
@@ -340,16 +348,30 @@ export async function searchWeb(args: WebSearchArgs): Promise<ToolResult> {
     if (!searchCredentialAvailable(credential)) continue;
     if (credential.providerId === 'brave') {
       try {
-        const results = rankAndDedupe(withinFreshness(await searchBraveApi(credential, query, limit, timeRange), timeRange), limit, current && !freshness.current ? `latest ${query}` : query);
-        if (results.length) { markSearchSuccess(credential); return searchResult(results, advanced, 'Brave Search API'); }
+        const queries = exhaustive ? focusedQueries(query, true).slice(0, 3) : advanced ? focusedQueries(query).slice(0, 2) : [query];
+        const attempts = await Promise.allSettled(
+          queries.map(focusedQuery => searchBraveApi(credential, focusedQuery, limit, timeRange)),
+        );
+        const rawResults = attempts.flatMap(result => result.status === 'fulfilled' ? result.value : []);
+        const results = rankAndDedupe(
+          withinFreshness(rawResults, timeRange),
+          limit,
+          current && !freshness.current ? `latest ${query}` : query,
+        );
+        if (results.length) { markSearchSuccess(credential); return searchResult(results, advanced, 'Brave Search API', false, exhaustive); }
+        const failure = attempts.find(result => result.status === 'rejected');
+        if (failure?.status === 'rejected') {
+          const status = Number((failure.reason as { status?: unknown })?.status) || undefined;
+          markSearchFailure(credential, status);
+        }
       } catch { markSearchFailure(credential); }
       continue;
     }
     try {
       const tvly = tavily({ apiKey: openSearchCredential(credential) });
-      const queries = advanced ? focusedQueries(query).slice(0, 2) : [query];
+      const queries = exhaustive ? focusedQueries(query, true).slice(0, 3) : advanced ? focusedQueries(query).slice(0, 2) : [query];
       const attempts = await Promise.allSettled(queries.map(focusedQuery => tvly.search(focusedQuery, {
-        searchDepth: advanced ? 'advanced' : 'basic', maxResults: Math.min(12, limit + 3),
+        searchDepth: advanced ? 'advanced' : 'basic', maxResults: limit <= 3 ? limit : Math.min(exhaustive ? 16 : 12, limit + 3),
         topic: args.topic || 'general', ...(timeRange ? { timeRange } : {}),
         ...(current ? { excludeDomains: ['wikipedia.org'] } : {}),
         includeImages: args.includeImages === true, includeImageDescriptions: args.includeImages === true,
@@ -360,7 +382,7 @@ export async function searchWeb(args: WebSearchArgs): Promise<ToolResult> {
       if (results.length) {
         markSearchSuccess(credential);
         const images = args.includeImages ? await validatedImages(responses.flatMap(response => response.images || []) as TavilyImage[], query) : [];
-        return { ...searchResult(results, advanced, 'Tavily'), images };
+        return { ...searchResult(results, advanced, 'Tavily', false, exhaustive), images };
       }
       const failure = attempts.find(result => result.status === 'rejected');
       if (failure?.status === 'rejected') {

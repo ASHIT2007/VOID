@@ -1,6 +1,7 @@
 // Sliding window rate limit tracker with SQLite persistence.
 
 import { getDb } from '../db/index.js';
+import type { RateLimitFeedback } from '../lib/rate-limit-headers.js';
 
 interface Window {
   timestamps: number[];
@@ -299,7 +300,71 @@ export function getNextCooldownDuration(platform: string, modelId: string, keyId
 }
 
 // Short cooldown for a transient (per-minute) 429 — recovers within ~one window.
+// Default fallback transient cooldown when no upstream rate-limit header is present.
 const TRANSIENT_COOLDOWN_MS = 90 * 1000;
+
+export interface ObservedQuotaEntry {
+  remainingRequests: number | null;
+  remainingTokens: number | null;
+  limitRequests: number | null;
+  limitTokens: number | null;
+  resetAtMs: number;
+}
+
+const observedQuotas = new Map<string, ObservedQuotaEntry>();
+const keyCooldowns = new Map<string, number>();
+
+export function recordObservedQuota(
+  platform: string,
+  modelId: string,
+  keyId: number,
+  feedback?: Partial<RateLimitFeedback>,
+): void {
+  if (!feedback) return;
+  const resetMs = Math.max(feedback.resetTokensMs ?? 0, feedback.resetRequestsMs ?? 0, feedback.retryAfterMs ?? 0);
+  if (
+    feedback.remainingTokens === undefined
+    && feedback.remainingRequests === undefined
+    && feedback.limitTokens === undefined
+    && feedback.limitRequests === undefined
+  ) {
+    return;
+  }
+  const mapKey = `${platform}:${modelId}:${keyId}`;
+  const prev = observedQuotas.get(mapKey);
+  observedQuotas.set(mapKey, {
+    remainingRequests: feedback.remainingRequests ?? prev?.remainingRequests ?? null,
+    remainingTokens: feedback.remainingTokens ?? prev?.remainingTokens ?? null,
+    limitRequests: feedback.limitRequests ?? prev?.limitRequests ?? null,
+    limitTokens: feedback.limitTokens ?? prev?.limitTokens ?? null,
+    resetAtMs: Date.now() + Math.max(5_000, Math.min(DAY, resetMs || MINUTE)),
+  });
+}
+
+export function getObservedQuota(platform: string, modelId: string, keyId: number): ObservedQuotaEntry | null {
+  const entry = observedQuotas.get(`${platform}:${modelId}:${keyId}`);
+  if (!entry) return null;
+  if (entry.resetAtMs <= Date.now()) {
+    observedQuotas.delete(`${platform}:${modelId}:${keyId}`);
+    return null;
+  }
+  return entry;
+}
+
+export function setKeyCooldown(platform: string, keyId: number, durationMs = 15_000): void {
+  keyCooldowns.set(`${platform}:${keyId}`, Date.now() + durationMs);
+}
+
+export function isKeyOnCooldown(platform: string, keyId: number): boolean {
+  const key = `${platform}:${keyId}`;
+  const expiry = keyCooldowns.get(key);
+  if (!expiry) return false;
+  if (expiry <= Date.now()) {
+    keyCooldowns.delete(key);
+    return false;
+  }
+  return true;
+}
 
 // Long cooldown for a 402 Payment Required (provider/key out of credits). Unlike
 // a 429, this won't clear on the next minute/day window — it needs a top-up or
@@ -326,15 +391,20 @@ export function getCooldownDurationForLimit(
   modelId: string,
   keyId: number,
   limits: { rpd: number | null; tpd: number | null },
+  feedback?: RateLimitFeedback,
 ): number {
   const now = Date.now();
   const rpdExhausted =
     limits.rpd !== null && requestCount(platform, modelId, keyId, DAY, now) >= limits.rpd;
   const tpdExhausted =
     limits.tpd !== null && tokenCount(platform, modelId, keyId, DAY, now) >= limits.tpd;
-  if (rpdExhausted || tpdExhausted) {
-    return getNextCooldownDuration(platform, modelId, keyId);
+  const upstreamDaily = feedback?.limitScope === 'rpd' || feedback?.limitScope === 'tpd' || feedback?.limitScope === 'key_daily' || (feedback?.retryAfterMs ?? 0) >= 10 * 60 * 1000;
+  if (rpdExhausted || tpdExhausted || upstreamDaily) {
+    return Math.min(DAY, Math.max(getNextCooldownDuration(platform, modelId, keyId), feedback?.retryAfterMs ?? 0));
   }
+  const upstreamTransient = Math.max(feedback?.retryAfterMs ?? 0, feedback?.resetTokensMs ?? 0, feedback?.resetRequestsMs ?? 0);
+  if (upstreamTransient > 0) return Math.min(25_000, Math.max(3_000, upstreamTransient + 350));
+  if (feedback && ['rpm', 'tpm', 'key_rpm'].includes(feedback.limitScope)) return 15_000;
   return TRANSIENT_COOLDOWN_MS;
 }
 

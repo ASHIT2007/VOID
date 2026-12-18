@@ -1075,6 +1075,7 @@ export default function VoiceAgent({
       );
       recorderRef.current = recorder;
       transportModeRef.current = "upload";
+      transition("listening");
     } catch (recorderError) {
       console.error("Upload fallback recorder failed:", recorderError);
       setErrorMessage("Microphone not supported");

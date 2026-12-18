@@ -8,12 +8,18 @@ import type {
   TokenUsage,
 } from '@void/shared/types.js';
 import { BaseProvider, type CompletionOptions } from './base.js';
+
+export type GoogleCompletionOptions = Omit<CompletionOptions, 'reasoning_effort'> & {
+  reasoning_effort?: 'low' | 'medium' | 'high' | 'max';
+};
+import { extractRateLimitFeedback } from '../lib/rate-limit-headers.js';
 import { contentToString } from '../lib/content.js';
 
 const API_BASE = 'https://generativelanguage.googleapis.com/v1beta';
 
 interface GeminiPart {
   text?: string;
+  thought?: boolean;
   inlineData?: {
     mimeType: string;
     data: string;
@@ -314,9 +320,59 @@ function extractToolCalls(parts: GeminiPart[] | undefined): ChatToolCall[] {
 function extractText(parts: GeminiPart[] | undefined): string | null {
   if (!parts) return null;
   const text = parts
+    .filter(p => p.thought !== true)
     .map(p => p.text ?? '')
     .join('');
   return text.length > 0 ? text : null;
+}
+
+function extractThoughts(parts: GeminiPart[] | undefined): string | null {
+  if (!parts) return null;
+  const thoughts = parts
+    .filter(p => p.thought === true)
+    .map(p => p.text ?? '')
+    .join('');
+  return thoughts.length > 0 ? thoughts : null;
+}
+
+function buildGenerationConfig(modelId: string, options?: GoogleCompletionOptions): Record<string, unknown> {
+  const config: Record<string, unknown> = {
+    temperature: options?.temperature,
+    maxOutputTokens: options?.max_tokens,
+    topP: options?.top_p,
+  };
+  const effort = options?.reasoning_effort;
+  if (!effort) return config;
+
+  if (/gemini-3/i.test(modelId)) {
+    config.thinkingConfig = {
+      thinkingLevel: effort === 'max' ? 'HIGH' : effort,
+      includeThoughts: effort !== 'low',
+    };
+    if (effort === 'max') {
+      config.maxOutputTokens = Math.max(options?.max_tokens ?? 16384, 32768);
+    }
+  } else if (/gemini-2\.5/i.test(modelId)) {
+    const thinkingBudget = effort === 'low'
+      ? (/flash/i.test(modelId) ? 0 : 128)
+      : effort === 'max'
+        ? 24576
+        : effort === 'high'
+          ? 12288
+          : 4096;
+    config.thinkingConfig = {
+      thinkingBudget,
+      includeThoughts: effort !== 'low',
+    };
+    if (thinkingBudget > 0) {
+      const minVisibleFloor = effort === 'max' ? 8192 : 2048;
+      config.maxOutputTokens = Math.max(
+        options?.max_tokens ?? 4096,
+        thinkingBudget + Math.max(minVisibleFloor, options?.max_tokens ?? minVisibleFloor),
+      );
+    }
+  }
+  return config;
 }
 
 export class GoogleProvider extends BaseProvider {
@@ -327,17 +383,13 @@ export class GoogleProvider extends BaseProvider {
     apiKey: string,
     messages: ChatMessage[],
     modelId: string,
-    options?: CompletionOptions,
+    options?: GoogleCompletionOptions,
   ): Promise<ChatCompletionResponse> {
     const { contents, systemInstruction } = await toGeminiContents(messages, options?.signal);
 
     const body: Record<string, unknown> = {
       contents,
-      generationConfig: {
-        temperature: options?.temperature,
-        maxOutputTokens: options?.max_tokens,
-        topP: options?.top_p,
-      },
+      generationConfig: buildGenerationConfig(modelId, options),
       tools: toGeminiTools(options?.tools),
       toolConfig: toGeminiToolConfig(options?.tool_choice),
     };
@@ -353,7 +405,7 @@ export class GoogleProvider extends BaseProvider {
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(`Google API error ${res.status}`);
+      throw Object.assign(new Error(`Google API error ${res.status}`), { status: res.status, rateLimit: extractRateLimitFeedback(res, typeof (err as { error?: { message?: string } })?.error?.message === 'string' ? (err as { error: { message: string } }).error.message : '', 'google') });
     }
 
     const data = await res.json() as GeminiResponse;
@@ -361,11 +413,19 @@ export class GoogleProvider extends BaseProvider {
     const parts = candidate?.content?.parts;
     const toolCalls = extractToolCalls(parts);
     const text = extractText(parts);
+    const reasoning = extractThoughts(parts);
 
     const usage: TokenUsage = {
       prompt_tokens: data.usageMetadata?.promptTokenCount ?? 0,
       completion_tokens: data.usageMetadata?.candidatesTokenCount ?? 0,
       total_tokens: data.usageMetadata?.totalTokenCount ?? 0,
+    };
+
+    const message: ChatMessage & { reasoning_content?: string } = {
+      role: 'assistant',
+      content: text,
+      ...(reasoning ? { reasoning_content: reasoning } : {}),
+      ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
     };
 
     return {
@@ -375,11 +435,7 @@ export class GoogleProvider extends BaseProvider {
       model: modelId,
       choices: [{
         index: 0,
-        message: {
-          role: 'assistant',
-          content: text,
-          ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
-        },
+        message,
         finish_reason: toolCalls.length > 0 ? 'tool_calls' : toGeminiFinishReason(candidate?.finishReason),
       }],
       usage,
@@ -391,17 +447,13 @@ export class GoogleProvider extends BaseProvider {
     apiKey: string,
     messages: ChatMessage[],
     modelId: string,
-    options?: CompletionOptions,
+    options?: GoogleCompletionOptions,
   ): AsyncGenerator<ChatCompletionChunk> {
     const { contents, systemInstruction } = await toGeminiContents(messages, options?.signal);
 
     const body: Record<string, unknown> = {
       contents,
-      generationConfig: {
-        temperature: options?.temperature,
-        maxOutputTokens: options?.max_tokens,
-        topP: options?.top_p,
-      },
+      generationConfig: buildGenerationConfig(modelId, options),
       tools: toGeminiTools(options?.tools),
       toolConfig: toGeminiToolConfig(options?.tool_choice),
     };
@@ -417,7 +469,7 @@ export class GoogleProvider extends BaseProvider {
 
     if (!res.ok) {
       const err = await res.json().catch(() => ({}));
-      throw new Error(`Google API error ${res.status}`);
+      throw Object.assign(new Error(`Google API error ${res.status}`), { status: res.status, rateLimit: extractRateLimitFeedback(res, typeof (err as { error?: { message?: string } })?.error?.message === 'string' ? (err as { error: { message: string } }).error.message : '', 'google') });
     }
 
     const reader = res.body?.getReader();
@@ -478,6 +530,7 @@ export class GoogleProvider extends BaseProvider {
         const parts = candidate?.content?.parts ?? [];
 
         const text = extractText(parts);
+        const thoughts = extractThoughts(parts);
         const toolCalls = extractToolCalls(parts).filter(call => {
           const key = `${call.id}:${call.function.name}:${call.function.arguments}`;
           const previousSignature = seenToolCallKeys.get(key);
@@ -495,8 +548,13 @@ export class GoogleProvider extends BaseProvider {
           return false;
         });
 
-        if ((text && text.length > 0) || toolCalls.length > 0) {
+        if ((text && text.length > 0) || (thoughts && thoughts.length > 0) || toolCalls.length > 0) {
           sawToolCalls = sawToolCalls || toolCalls.length > 0;
+          const delta: ChatCompletionChunk['choices'][number]['delta'] & { reasoning_content?: string } = {
+            ...(text ? { content: text } : {}),
+            ...(thoughts ? { reasoning_content: thoughts } : {}),
+            ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
+          };
           yield {
             id,
             object: 'chat.completion.chunk',
@@ -504,10 +562,7 @@ export class GoogleProvider extends BaseProvider {
             model: modelId,
             choices: [{
               index: 0,
-              delta: {
-                ...(text ? { content: text } : {}),
-                ...(toolCalls.length > 0 ? { tool_calls: toolCalls } : {}),
-              },
+              delta,
               finish_reason: null,
             }],
           };

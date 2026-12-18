@@ -151,3 +151,44 @@ describe('DuckDuckGo keyless web-search parsing', () => {
     }]);
   });
 });
+
+
+describe('max-effort web search expansion', () => {
+  it('expands focused queries and raises result cap beyond 12 when exhaustive/max search is requested', async () => {
+    let callNum = 0;
+    const longSnippet = 'Detailed verified evidence explaining consensus quorum invariants and edge-case leader election properties. '.repeat(12);
+    const fetchMock = vi.fn().mockImplementation(async () => {
+      callNum += 1;
+      return Response.json({
+        web: {
+          results: [1, 2, 3, 4, 5, 6].map(i => ({
+            title: `Brave Max ${callNum}-${i}`,
+            url: `https://brave-max-${callNum}-${i}.example.org/doc`,
+            description: longSnippet,
+          })),
+        },
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const braveMax = await search('brave-max-owner', 'brave', { query: 'distributed consensus protocols', exhaustive: true, maxResults: 15 });
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(braveMax.sources).toHaveLength(15);
+    expect(braveMax.content.length).toBeGreaterThan(15 * 700);
+
+    let tavilyBatch = 0;
+    searchMock.mockImplementation(async () => {
+      tavilyBatch += 1;
+      return {
+        results: [1, 2, 3, 4, 5, 6].map(i => ({
+          title: `Tavily Max ${tavilyBatch}-${i}`,
+          url: `https://tavily-max-${tavilyBatch}-${i}.example.org/page`,
+          content: longSnippet,
+        })),
+      };
+    });
+    const tavilyMax = await search('tavily-max-owner', 'tavily', { query: 'distributed consensus protocols', searchDepth: 'max' });
+    expect(searchMock).toHaveBeenCalledTimes(3);
+    expect(tavilyMax.sources).toHaveLength(12);
+  });
+});

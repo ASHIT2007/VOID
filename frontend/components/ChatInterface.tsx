@@ -10,23 +10,31 @@ import { ensurePresentationBrief } from '@/lib/design/presentation-summary';
 import { isNativeChartRequest } from '@/lib/chart-data';
 import VoidImageSkeleton from "./VoidImageSkeleton";
 import { analysisMayBenefitFromChart } from "@/lib/analysis-visuals";
-import { motion, AnimatePresence } from "framer-motion";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
+import IncognitoIcon, { type IncognitoTransition } from "./IncognitoIcon";
 import StudioPreferenceModal from "./StudioPreferenceModal";
 import { PresentationData } from "@/types/presentation";
 import { ReportData } from "@/types/report";
 import { type EffortInfo } from "./EffortNotice";
+import SwarmActivityPanel, { type SwarmState } from "./SwarmActivityPanel";
+import ChatApprovalCard, {
+  mergeClientToolApproval,
+  updateApprovalState,
+  type ClientToolApproval,
+  type ClientToolApprovalStatus,
+} from "./ChatApprovalCard";
 import {
   asPoster, assignPresentationMedia, isInfographicCreationRequest, isNaturalImageGeneration, isPosterCreationRequest,
   hasRenderablePosterContent,
   isRasterPosterCreationRequest, prepareRasterPosterPrompt, resolveInfographicFollowUp,
   isPresentationCreationRequest, isStudioCreationRequest, isUsableChatImageUrl,
   isUsefulImageSize, mergeChatMediaImages, normalizeChatEffort, prepareStudioMessages,
-  visibleProgressLogs, visibleThinkingText, extractAndStripWebImages,
+  visibleProgressLogs, visibleThinkingText, formatMinimalThinkingText, extractAndStripWebImages,
   extractThinkAndDisplayContent, extractMarkdownReasoning,
   useSmoothTypewriter, completePartialMarkdown, normalizeAnswerMarkdownSpacing,
   referencesEarlierAttachment,
 } from "./ChatInterface.helpers";
-import ThinkingEnergy from "./ThinkingEnergy";
+import ComposerModelSelector from "./ComposerModelSelector";
 import { responsePhaseForEvent, type ResponsePhase } from "@/lib/response-stream";
 import { compactProgressTrace, progressLogForEvent, type ProgressLog } from "@/lib/chat-progress";
 import { extractToolProtocol } from '@void/shared/tool-protocol.mjs';
@@ -43,7 +51,6 @@ import {
   Send,
   User,
   Bot,
-  Ghost,
   Code,
   PenTool,
   Lightbulb,
@@ -120,7 +127,7 @@ type WebMediaImage = {
   slideNumber?: number;
 };
 type MediaPayload = { query: string; placement: "lead" | "inline"; images: WebMediaImage[] };
-type ReasoningEffort = "low" | "medium" | "high";
+type ReasoningEffort = "low" | "medium" | "high" | "max";
 
 function mergeSourceUrls(previous: string[] = [], incoming: unknown): string[] {
   const next = Array.isArray(incoming) ? incoming.filter((value): value is string => typeof value === "string") : [];
@@ -172,9 +179,32 @@ async function authenticatedJsonHeaders(): Promise<Record<string, string>> {
     ...(session?.access_token ? { 'x-void-user-token': session.access_token } : {}),
   };
 }
-async function deviceRoutingOverride() {
+async function deviceRoutingOverride(liveOverride?: string, hasLiveOverride = false) {
+  if (hasLiveOverride) return liveOverride;
   const { data: { session } } = await supabase.auth.getSession();
   return session?.user.id ? localStorage.getItem(`void:routing:${session.user.id}`) || undefined : undefined;
+}
+
+function composeStreamContent(thinking: string, answer: string): string {
+  const cleanThinking = thinking.replace(/<\/?think>/gi, "").trim();
+  if (!cleanThinking) return answer;
+  if (!answer) return `<think>${cleanThinking}`;
+  const closedMatch = answer.match(/^<think>([\s\S]*?)<\/think>\s*([\s\S]*)$/i);
+  if (closedMatch) {
+    const merged = [cleanThinking, closedMatch[1].trim()].filter(Boolean).join("\n\n");
+    return `<think>${merged}</think>\n${closedMatch[2]}`;
+  }
+  if (/^<think>/i.test(answer)) {
+    const inner = answer.replace(/^<think>/i, "").trim();
+    return `<think>${[cleanThinking, inner].filter(Boolean).join("\n\n")}`;
+  }
+  return `<think>${cleanThinking}</think>\n${answer}`;
+}
+
+function closeUnclosedThink(content: string): string {
+  return content.includes("<think>") && !content.includes("</think>")
+    ? `${content}</think>`
+    : content;
 }
 
 async function chatResponseError(response: Response): Promise<Error> {
@@ -247,6 +277,8 @@ type Message = {
   responsePhase?: ResponsePhase;
   effortInfo?: EffortInfo;
   effortRecovery?: string;
+  swarmState?: SwarmState;
+  clientApprovals?: ClientToolApproval[];
   webSearch?: WebSearchData;
   media?: MediaPayload;
   attachments?: { name: string; type: string; base64?: string; url?: string }[];
@@ -350,29 +382,33 @@ const ThinkingBlock = React.memo(function ThinkingBlock({
   isStreaming?: boolean;
 }) {
   const [isOpen, setIsOpen] = useState(false);
-  const hasContent = !!content && content.trim().length > 0;
+  const cleanContent = content?.trim() || "";
+  const hasContent = cleanContent.length > 0;
   
   return (
     <motion.div
-      initial={{ opacity: 0, y: 5 }}
+      initial={{ opacity: 0, y: 4 }}
       animate={{ opacity: 1, y: 0 }}
-      className="w-full mb-4"
+      className="w-full mb-2"
     >
       <button
+        type="button"
+        aria-expanded={hasContent ? isOpen : undefined}
         onClick={() => hasContent && setIsOpen(!isOpen)}
-        className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#18181B] ${hasContent ? 'hover:bg-[#222226] cursor-pointer' : 'cursor-default'} transition-all border border-[#27272A] ${hasContent ? 'hover:border-gray-500/40' : ''} shadow-sm w-fit group`}
+        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border border-black/10 bg-black/[0.03] text-[11px] font-medium text-neutral-600 transition-colors dark:border-white/10 dark:bg-[#18181B] dark:text-neutral-400 w-fit group ${hasContent ? "hover:border-black/20 hover:bg-black/[0.06] hover:text-neutral-900 dark:hover:border-neutral-600/50 dark:hover:bg-[#222226] dark:hover:text-neutral-200 cursor-pointer" : "cursor-default"}`}
       >
         {hasContent && (
           <motion.div
             animate={{ rotate: isOpen ? 90 : 0 }}
-            transition={{ type: "spring", stiffness: 300, damping: 25 }}
+            transition={{ duration: 0.14, ease: "easeOut" }}
+            className="flex items-center justify-center"
           >
-            <ChevronRight size={14} className="text-gray-400 group-hover:text-gray-200" />
+            <ChevronRight size={12} className="w-3 h-3 text-neutral-500 dark:text-neutral-400 group-hover:text-neutral-900 dark:group-hover:text-neutral-200" />
           </motion.div>
         )}
-        <BrainCircuit size={14} className={`text-gray-400 ${hasContent ? 'group-hover:text-gray-200' : ''} ${isStreaming ? 'animate-pulse text-amber-400/80' : ''}`} />
-        <span className={`text-xs font-mono text-gray-400 ${hasContent ? 'group-hover:text-gray-200' : ''}`}>
-          {isStreaming ? 'Thinking...' : `Thought${thoughtTime ? ` for ${thoughtTime}s` : ' process'}`}
+        <BrainCircuit size={14} className={`w-3.5 h-3.5 text-neutral-500 dark:text-neutral-400 ${hasContent ? "group-hover:text-neutral-900 dark:group-hover:text-neutral-200" : ""} ${isStreaming ? "animate-pulse text-neutral-800 dark:text-neutral-200" : ""}`} />
+        <span className={`tabular-nums ${hasContent ? "group-hover:text-neutral-900 dark:group-hover:text-neutral-200" : ""}`}>
+          {isStreaming ? "Thinking..." : `Thought${thoughtTime ? ` for ${thoughtTime}s` : " process"}`}
         </span>
       </button>
       <AnimatePresence>
@@ -381,11 +417,11 @@ const ThinkingBlock = React.memo(function ThinkingBlock({
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={{ type: "spring", stiffness: 300, damping: 30 }}
+            transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
             className="overflow-hidden"
           >
-            <div className="mt-3 pl-4 border-l-2 border-gray-200 dark:border-[#333] text-sm text-gray-600 dark:text-gray-400 leading-relaxed whitespace-pre-wrap max-h-[400px] overflow-y-auto scrollbar-thin">
-              {content}
+            <div className="mt-1.5 pl-2.5 border-l border-neutral-200 dark:border-neutral-700/70 text-[11px] leading-relaxed text-neutral-500 dark:text-neutral-400 whitespace-pre-line max-h-[140px] max-w-[540px] overflow-y-auto scrollbar-thin">
+              {cleanContent}
             </div>
           </motion.div>
         )}
@@ -644,14 +680,14 @@ function sanitizeSourceSnippet(raw?: string): string {
 
   return (
     <div
-      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-md"
+      className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/75 backdrop-blur-[4px]"
       onClick={onClose}
     >
       <motion.div
-        initial={{ opacity: 0, scale: 0.94, y: 12 }}
+        initial={{ opacity: 0, scale: 0.97, y: 8 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.94, y: 12 }}
-        transition={{ type: "spring", stiffness: 400, damping: 30 }}
+        exit={{ opacity: 0, scale: 0.97, y: 6 }}
+        transition={{ duration: 0.15, ease: [0.22, 1, 0.36, 1] }}
         onClick={(e) => e.stopPropagation()}
         className="w-full max-w-lg bg-[#121214] border border-[#27272A] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[85vh] p-6 relative text-white"
       >
@@ -1071,10 +1107,21 @@ function SearchImageCard({
         aria-label={`Preview: ${image.title || image.alt || query || `Image ${index + 1}`}`}
         className="relative block w-full h-full text-left outline-none cursor-pointer overflow-hidden"
       >
-        {(!isLoaded || isFailed) && <div role="status" className="absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5 bg-zinc-100 text-zinc-500 dark:bg-[#262626] dark:text-zinc-400">
-          <ImageIcon className={`size-5 ${isFailed ? '' : 'animate-pulse motion-reduce:animate-none'}`} aria-hidden="true" />
-          <span className="text-[10px]">{isFailed ? 'Image unavailable' : 'Loading image'}</span>
-        </div>}
+        {(!isLoaded || isFailed) && (
+          <div
+            role="status"
+            className={`absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5 pointer-events-none ${
+              isFailed
+                ? "bg-zinc-100 text-zinc-500 dark:bg-[#262626] dark:text-zinc-400"
+                : "void-skeleton text-zinc-500 dark:text-zinc-400"
+            }`}
+          >
+            <ImageIcon className="relative z-10 size-5" aria-hidden="true" />
+            <span className="relative z-10 text-[10px] font-medium">
+              {isFailed ? "Image unavailable" : "Loading image"}
+            </span>
+          </div>
+        )}
 
         {/* Only opacity changes when decoded; geometry and fit stay fixed. */}
         <img
@@ -1089,22 +1136,26 @@ function SearchImageCard({
           } ${
             isLoaded
               ? "opacity-100"
-              : "opacity-0"
+              : "opacity-0 pointer-events-none"
           }`}
           onLoad={(e) => onLoad(image.originalUrl, e)}
           onError={handleDisplayError}
         />
 
-        <div className="absolute inset-0 z-20 bg-gradient-to-t from-black/60 via-black/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none" />
-        <span className="absolute top-2 right-2 sm:top-2.5 sm:right-2.5 z-20 grid h-6 w-6 sm:h-7 sm:w-7 place-items-center rounded-full bg-black/60 text-white backdrop-blur-md opacity-0 transition-opacity duration-200 group-hover:opacity-100 shadow-sm hover:bg-black/80">
-          <Maximize2 size={13} aria-hidden="true" />
-        </span>
-        {(image.title || image.sourceDomain) && (
-          <div className="absolute bottom-2 left-2 right-2 sm:bottom-2.5 sm:left-3 sm:right-3 z-20 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-200">
-            <p className="text-[10px] sm:text-xs font-medium text-white drop-shadow-md truncate">
-              {image.title || image.alt || image.sourceDomain}
-            </p>
-          </div>
+        {isLoaded && !isFailed && (
+          <>
+            <div className="absolute inset-0 z-20 bg-gradient-to-t from-black/60 via-black/10 to-transparent opacity-0 group-hover:opacity-100 transition-opacity duration-200 pointer-events-none" />
+            <span className="absolute top-2 right-2 sm:top-2.5 sm:right-2.5 z-20 grid h-6 w-6 sm:h-7 sm:w-7 place-items-center rounded-full bg-black/60 text-white backdrop-blur-md opacity-0 transition-opacity duration-200 group-hover:opacity-100 shadow-sm hover:bg-black/80">
+              <Maximize2 size={13} aria-hidden="true" />
+            </span>
+            {(image.title || image.sourceDomain) && (
+              <div className="absolute bottom-2 left-2 right-2 sm:bottom-2.5 sm:left-3 sm:right-3 z-20 pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-200">
+                <p className="text-[10px] sm:text-xs font-medium text-white drop-shadow-md truncate">
+                  {image.title || image.alt || image.sourceDomain}
+                </p>
+              </div>
+            )}
+          </>
         )}
       </button>
     </figure>
@@ -1192,7 +1243,7 @@ export function WebSearchImageGrid({
 
   if (!visibleImages.length) return pending ? <div role="status" aria-label="Loading web images" className="my-6 sm:my-7 w-full">
     <p className="mb-2.5 truncate px-0.5 text-xs font-semibold text-zinc-600 dark:text-zinc-400">Finding reference images</p>
-    <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5">{[0, 1, 2].map(id => <div key={id} className="h-40 rounded-2xl bg-neutral-200 animate-pulse motion-reduce:animate-none dark:bg-[#262626] sm:h-48 md:h-52" />)}</div>
+    <div className="grid grid-cols-3 gap-1.5 sm:gap-2.5">{[0, 1, 2].map(id => <div key={id} className="void-skeleton h-40 rounded-2xl border border-black/[0.06] dark:border-white/[0.06] sm:h-48 md:h-52" />)}</div>
   </div> : null;
 
   const count = visibleImages.length;
@@ -1634,8 +1685,15 @@ function UserPromptBubble({
   );
 }
 
-const ImageLoaderSkeleton = React.memo(function ImageLoaderSkeleton(_props: { modelName?: string }) {
-  return <VoidImageSkeleton />;
+const ImageLoaderSkeleton = React.memo(function ImageLoaderSkeleton({
+  fill = false,
+  label,
+}: {
+  modelName?: string;
+  fill?: boolean;
+  label?: string;
+}) {
+  return <VoidImageSkeleton fill={fill} label={label} />;
 });
 
 function ImageGenerationLoader({ modelName }: { modelName?: string }) {
@@ -1868,7 +1926,9 @@ const GeneratedImageBlock = React.memo(function GeneratedImageBlock({
     {imageNotice && <span role="status" className="mb-3 block text-sm leading-relaxed text-gray-600 dark:text-gray-300">{imageNotice}</span>}
     <span className="block relative group w-full max-w-[560px] aspect-square mx-auto my-6 rounded-2xl border border-gray-200 dark:border-[#3A3A3A] overflow-hidden shadow-md bg-gray-50 dark:bg-[#1E1E1E]">
       {(state === "loading" || (state === "loaded" && !imgLoaded)) && (
-        <ImageLoaderSkeleton modelName={detectedModelName || model} />
+        <span className="absolute inset-0 z-10 pointer-events-none">
+          <ImageLoaderSkeleton modelName={detectedModelName || model} fill />
+        </span>
       )}
       {state === "error" && (
         <span
@@ -2104,12 +2164,32 @@ const MarkdownImage = React.memo(function MarkdownImage({
     : "clear-both relative my-6 block w-full max-w-xl overflow-hidden rounded-2xl border border-gray-200 bg-gray-50 shadow-md dark:border-[#3A3A3A] dark:bg-[#202020]";
 
   const imgClass = isPosterResult
-    ? `mx-auto block ${artifactKind === "infographic" ? "h-auto w-full" : "max-h-[min(74vh,720px)] w-full object-contain"} transition-all duration-700 ease-out cursor-pointer hover:opacity-95 ${imgState === "loaded" ? "opacity-100 scale-100 blur-0" : "opacity-0 scale-[1.03] blur-xs absolute"}`
+    ? `mx-auto block ${artifactKind === "infographic" ? "h-auto w-full" : "max-h-[min(74vh,720px)] w-full object-contain"} transition-opacity duration-300 ease-out cursor-pointer hover:opacity-95 ${imgState === "loaded" ? "relative opacity-100" : "absolute inset-0 h-full opacity-0 pointer-events-none"}`
     : isCharacter && !isGenerated
-    ? `w-full h-auto max-h-56 object-contain transition-all duration-700 ease-out cursor-pointer hover:scale-[1.02] ${imgState === "loaded" ? "opacity-100 scale-100 blur-0" : "opacity-0 scale-[1.03] blur-xs absolute"}`
+    ? `w-full h-auto max-h-56 object-contain transition-opacity duration-300 ease-out cursor-pointer hover:scale-[1.02] ${imgState === "loaded" ? "relative opacity-100" : "absolute inset-0 h-full opacity-0 pointer-events-none"}`
     : isGenerated
-      ? `absolute inset-0 h-full w-full object-contain transition-all duration-700 ease-out cursor-pointer hover:opacity-90 ${imgState === "loaded" ? "opacity-100 scale-100 blur-0" : "opacity-0 scale-[1.03] blur-xs"}`
-      : `w-full h-auto max-h-72 object-contain transition-all duration-700 ease-out cursor-pointer hover:opacity-90 ${imgState === "loaded" ? "opacity-100 scale-100 blur-0" : "opacity-0 scale-[1.03] blur-xs absolute"}`;
+      ? `absolute inset-0 h-full w-full object-contain transition-opacity duration-300 ease-out cursor-pointer hover:opacity-90 ${imgState === "loaded" ? "opacity-100" : "opacity-0 pointer-events-none"}`
+      : `w-full h-auto max-h-72 object-contain transition-opacity duration-300 ease-out cursor-pointer hover:opacity-90 ${imgState === "loaded" ? "relative opacity-100" : "absolute inset-0 h-full opacity-0 pointer-events-none"}`;
+
+  const imageElement = (
+    <img
+      key={retryCount}
+      src={imgSrc}
+      alt={alt || ""}
+      className={imgClass}
+      loading="lazy"
+      referrerPolicy="no-referrer"
+      onLoad={() => setImgState("loaded")}
+      onError={() => {
+        if (retryCount < maxRetries) {
+          setTimeout(() => setRetryCount((c) => c + 1), 1000);
+        } else {
+          setImgState("error");
+        }
+      }}
+      {...props}
+    />
+  );
 
   return (
     <span
@@ -2146,30 +2226,35 @@ const MarkdownImage = React.memo(function MarkdownImage({
         </span>
       )}
       {isPosterResult && customizeError && <span className="block border-b border-gray-200 px-3 py-2 text-[11px] text-gray-600 dark:border-white/10 dark:text-gray-300">{customizeError}</span>}
-      {imgState === "loading" && (
-        <span className={isGenerated && !isPosterResult
-          ? "absolute inset-0 flex w-full min-w-0 items-center justify-center"
-          : "flex w-full min-w-0 items-center justify-center"}>
-          <ImageLoaderSkeleton modelName={detectedModelName} />
+      {isPosterResult ? (
+        <span className={`relative block w-full overflow-hidden ${imgState === "loading" ? "min-h-[300px]" : ""}`}>
+          {imgState === "loading" && (
+            <span className="absolute inset-0 z-10 pointer-events-none">
+              <ImageLoaderSkeleton modelName={detectedModelName} fill label="Preparing" />
+            </span>
+          )}
+          {imageElement}
+        </span>
+      ) : isGenerated ? (
+        <>
+          {imgState === "loading" && (
+            <span className="absolute inset-0 z-10 pointer-events-none">
+              <ImageLoaderSkeleton modelName={detectedModelName} fill />
+            </span>
+          )}
+          {imageElement}
+        </>
+      ) : (
+        <span className={`relative block w-full overflow-hidden ${imgState === "loading" ? (isCharacter ? "h-44" : "h-56") : ""}`}>
+          {imgState === "loading" && (
+            <span role="status" aria-label="Loading image" className="void-skeleton absolute inset-0 z-10 flex flex-col items-center justify-center gap-1.5 text-zinc-500 dark:text-zinc-400">
+              <ImageIcon className="relative z-10 size-5" aria-hidden="true" />
+              <span className="relative z-10 text-[10px] font-medium">Loading image</span>
+            </span>
+          )}
+          {imageElement}
         </span>
       )}
-      <img
-        key={retryCount}
-        src={imgSrc}
-        alt={alt || ""}
-        className={imgClass}
-        loading="lazy"
-        referrerPolicy="no-referrer"
-        onLoad={() => setImgState("loaded")}
-        onError={() => {
-          if (retryCount < maxRetries) {
-            setTimeout(() => setRetryCount((c) => c + 1), 1000);
-          } else {
-            setImgState("error");
-          }
-        }}
-        {...props}
-      />
       {imgState === "loaded" && detectedModelName && !isCharacter && detectedModelName !== "Web Source" && detectedModelName !== "Wikipedia Source" && (
         <span className="absolute bottom-2.5 left-2.5 px-2.5 py-1 rounded-full bg-black/75 backdrop-blur-md border border-white/15 text-[10px] font-semibold text-white shadow-lg flex items-center gap-1.5 select-none pointer-events-none z-10">
           {getCompanyLogo(detectedModelName)}
@@ -2803,6 +2888,8 @@ function convertHtmlToPresentation(title: string, htmlContent: string): Presenta
   };
 }
 
+const TRIVIAL_TRACE_FILLER = /^(?:(?:Primary|Answer writer|Model)(?:\s+·\s+[^—]+)?\s+—\s+(?:Writing|Reasoning|Thinking|Preparing|Working|Done|Answered|Orchestrating|Orchestrated|Synthesizing)|Writing(?: the response)?|Reasoning|Thinking|Preparing|Reviewing(?: your| the)? request|Working|Done)$/i;
+
 const AssistantMessageContent = React.memo(function AssistantMessageContent({
   msg,
   index,
@@ -2865,6 +2952,7 @@ const AssistantMessageContent = React.memo(function AssistantMessageContent({
         if (parsed.statusLogs) msgForPill.statusLogs = parsed.statusLogs;
         if (parsed.effortInfo) msgForPill.effortInfo = parsed.effortInfo;
         if (parsed.effortRecovery) msgForPill.effortRecovery = parsed.effortRecovery;
+        if (parsed.swarmState) msgForPill.swarmState = parsed.swarmState;
         if (parsed.sources) msgForPill.sources = parsed.sources;
         if (parsed.webSearch) msgForPill.webSearch = parsed.webSearch;
         if (parsed.media) msgForPill.media = parsed.media;
@@ -3368,12 +3456,16 @@ const AssistantMessageContent = React.memo(function AssistantMessageContent({
     [markdownComponents, theme, setActiveArtifact, setPreviewAttachment, msg.isStreaming, previousUserContent, openEditablePoster, index, displayContent, latestPresentationCode],
   );
 
-  // 8. Fallback thought content using status logs if LLM didn't output <think>
+  // 8. Show model <think> reasoning without letting status logs swallow it
   const uniqueStatusLogs = visibleProgressLogs(msgForPill.statusLogs);
-  const fallbackThinkContent = (uniqueStatusLogs.length > 0 && msg.content && msg.content.trim())
-    ? compactProgressTrace(uniqueStatusLogs).map(line => `- ${line}`).join('\n')
+  const rawModelThinking = visibleThinkingText(thinkContent);
+  const modelThinking = rawModelThinking
+    ? rawModelThinking.replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim()
     : null;
-  const finalThinkContent = fallbackThinkContent || visibleThinkingText(thinkContent);
+  const meaningfulTraces = (uniqueStatusLogs.length > 0 && msg.content && msg.content.trim())
+    ? compactProgressTrace(uniqueStatusLogs).filter((line) => !TRIVIAL_TRACE_FILLER.test(line.trim()))
+    : [];
+  const finalThinkContent = formatMinimalThinkingText(modelThinking, meaningfulTraces);
   const latestMediaState = [...uniqueStatusLogs].reverse().find(log => log.kind === 'media')?.state;
   const awaitingWebImages = Boolean(msg.isStreaming && ['searching', 'verifying'].includes(latestMediaState || ''));
 
@@ -3394,9 +3486,17 @@ const AssistantMessageContent = React.memo(function AssistantMessageContent({
         msg={msgForPill}
         onClick={() => setSelectedMessageForSources(msgForPill)}
       />
-      
+
+      {msgForPill.swarmState && (
+        <SwarmActivityPanel state={msgForPill.swarmState} isStreaming={msg.isStreaming} />
+      )}
+
+      {msgForPill.clientApprovals?.length ? (
+        <ChatApprovalCard approvals={msgForPill.clientApprovals} />
+      ) : null}
+
       {((finalThinkContent || (msgForPill.thoughtTime !== undefined && msgForPill.thoughtTime > 0)) && 
-        (!msg.isStreaming || displayContent.length > 0)) ? (
+        (!msg.isStreaming || displayContent.length > 0 || Boolean(modelThinking))) ? (
         <ThinkingBlock 
           content={finalThinkContent} 
           thoughtTime={msgForPill.thoughtTime} 
@@ -3627,9 +3727,29 @@ export default function ChatInterface({
   const [selectedModel, setSelectedModel] = useState("Auto");
   const [defaultImageModel, setDefaultImageModel] = useState("Auto Image");
   const [reasoningEffort, setReasoningEffort] = useState<ReasoningEffort>("medium");
-  const [isThinkingEffortOpen, setIsThinkingEffortOpen] = useState(false);
+  const liveRoutingOverrideRef = useRef<string | undefined>(undefined);
+  const hasLiveRoutingOverrideRef = useRef(false);
+  const handleReasoningEffortChange = useCallback((nextEffort: ReasoningEffort) => {
+    setReasoningEffort(nextEffort);
+    if (conversationId) {
+      localStorage.setItem(`void:reasoning-effort:${conversationId}`, nextEffort);
+    }
+  }, [conversationId]);
+  const handleRoutingOverrideChange = useCallback((modelId: string | undefined) => {
+    liveRoutingOverrideRef.current = modelId;
+    hasLiveRoutingOverrideRef.current = true;
+  }, []);
+  const handleActiveModelChange = useCallback((displayName: string) => {
+    setSelectedModel(displayName || "Auto");
+  }, []);
   const [isDragging, setIsDragging] = useState(false);
-  const [isIncognitoAnimating, setIsIncognitoAnimating] = useState(false);
+  const prefersReducedMotion = useReducedMotion();
+  const [incognitoTransition, setIncognitoTransition] = useState<IncognitoTransition>("idle");
+  const [incognitoPulseKey, setIncognitoPulseKey] = useState(0);
+  const incognitoAnimTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (incognitoAnimTimerRef.current) clearTimeout(incognitoAnimTimerRef.current);
+  }, []);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [editInputText, setEditInputText] = useState<string>("");
@@ -3979,6 +4099,32 @@ export default function ChatInterface({
     return (ext && map[ext]) || "application/octet-stream";
   };
 
+  const approvalStatusesRef = useRef(new Map<string, { status: ClientToolApprovalStatus; error?: string }>());
+  const applyApprovalStatuses = useCallback((approvals: ClientToolApproval[]): ClientToolApproval[] | undefined => {
+    if (!approvals.length) return undefined;
+    return approvals.map(item => {
+      const live = approvalStatusesRef.current.get(item.requestId);
+      return live ? { ...item, status: live.status, ...(live.error ? { error: live.error } : {}) } : item;
+    });
+  }, []);
+
+  useEffect(() => {
+    const onState = (event: Event) => {
+      const detail = (event as CustomEvent<{ requestId?: string; status?: ClientToolApprovalStatus; error?: string }>).detail;
+      if (!detail?.requestId || !detail.status) return;
+      approvalStatusesRef.current.set(detail.requestId, { status: detail.status, error: detail.error });
+      setMessages((prev) => prev.map((message) => {
+        if (!message.clientApprovals?.some(item => item.requestId === detail.requestId)) return message;
+        return {
+          ...message,
+          clientApprovals: updateApprovalState(message.clientApprovals, detail.requestId!, detail.status!, detail.error),
+        };
+      }));
+    };
+    window.addEventListener('void:client-tool-state', onState);
+    return () => window.removeEventListener('void:client-tool-state', onState);
+  }, [setMessages]);
+
   const handleScroll = () => {
     const container = chatScrollContainerRef.current;
     if (!container) return;
@@ -4318,7 +4464,7 @@ export default function ChatInterface({
 
                     attachments: [],
                     conversationId: `${agentSessionIdRef.current}-image-explanation-${Date.now()}`,
-                    routingOverride: await deviceRoutingOverride(),
+                    routingOverride: await deviceRoutingOverride(liveRoutingOverrideRef.current, hasLiveRoutingOverrideRef.current),
                     userId,
                     userEmail,
                     isWebSearch: false,
@@ -4551,8 +4697,10 @@ export default function ChatInterface({
 
     try {
       let streamingContent = "";
+      let streamingThinking = "";
       let currentPhase: ResponsePhase = "thinking";
-      let currentEffortInfo: EffortInfo | undefined;
+      let currentEffortInfo: EffortInfo | undefined; let currentSwarmState: SwarmState | undefined;
+      let currentApprovals: ClientToolApproval[] = [];
       let currentEffortRecovery: string | undefined;
       let currentLogs: ProgressLog[] = [];
       let currentSources: string[] = [];
@@ -4603,7 +4751,7 @@ export default function ChatInterface({
 
           attachments: requestAttachments,
           conversationId: agentSessionIdRef.current,
-          routingOverride: await deviceRoutingOverride(),
+          routingOverride: await deviceRoutingOverride(liveRoutingOverrideRef.current, hasLiveRoutingOverrideRef.current),
           userId: userId,
           userEmail: userEmail,
           isWebSearch: isWebSearch,
@@ -4636,10 +4784,11 @@ export default function ChatInterface({
             if (last && last.role === "assistant" && last.isStreaming) {
               newM[newM.length - 1] = {
                 ...last,
-                content: streamingContent,
+                content: composeStreamContent(streamingThinking, streamingContent),
                 statusLogs: currentLogs,
                 responsePhase: currentPhase,
-                effortInfo: currentEffortInfo,
+                effortInfo: currentEffortInfo, swarmState: currentSwarmState,
+                clientApprovals: applyApprovalStatuses(currentApprovals),
                 effortRecovery: currentEffortRecovery,
                 sources: currentSources,
                 webSearch: currentWebSearch,
@@ -4665,6 +4814,7 @@ export default function ChatInterface({
               try {
                 const data = JSON.parse(line.slice(6));
                 workspaceStreamEvent(data);
+                if (data.type === 'client_tool') currentApprovals = mergeClientToolApproval(currentApprovals, data);
                 if (data.type === 'model_runtime' || data.type === 'model_route') currentLogs = [...currentLogs, progressLogForEvent(data)];
                 currentPhase = responsePhaseForEvent(data, currentPhase);
                 if (data.type === "effort") currentEffortInfo = data;
@@ -4690,6 +4840,10 @@ export default function ChatInterface({
                   currentMedia = mergeMediaPayload(currentMedia, data);
                 } else if (data.type === "media_status") {
                   currentLogs = [...currentLogs, progressLogForEvent(data)];
+                } else if (data.type === "thinking_delta") {
+                  streamingThinking += typeof data.content === 'string' ? data.content : '';
+                } else if (data.type === "thinking_reset" || data.type === "response_reset") {
+                  streamingThinking = "";
                 } else if (data.type === "text") {
                   streamingContent += typeof data.content === 'string' ? data.content : '';
                 } else if (data.type === "reset") {
@@ -4707,6 +4861,8 @@ export default function ChatInterface({
                   currentLogs = [...currentLogs, ...progress.map((log) => ({ ...log, action: log.action || "Reviewing your request", query: log.query || "" }))];
                 } else if (data.type === "agent_result") {
                   currentLogs = [...currentLogs, progressLogForEvent(data)];
+                } else if (data.type === "swarm_update") {
+                  currentSwarmState = data as SwarmState;
                 } else if (data.type === "usage") {
                   if (data.usage?.prompt_tokens) {
                     setCurrentContextTokens(data.usage.prompt_tokens);
@@ -4760,10 +4916,11 @@ export default function ChatInterface({
         const newM = [...prev];
         const last = newM[newM.length - 1];
         if (last && last.role === "assistant") {
-          let finalContent = streamingContent;
+          let finalAnswer = streamingContent;
           for (const [p, url] of Object.entries(imageReplacementsRef.current)) {
-            finalContent = finalContent.replace(`[GENERATE_IMAGE: ${p}]`, `![${p}](${url})`);
+            finalAnswer = finalAnswer.replace(`[GENERATE_IMAGE: ${p}]`, `![${p}](${url})`);
           }
+          const finalContent = composeStreamContent(streamingThinking, finalAnswer);
           newM[newM.length - 1] = {
             ...last,
             content: finalContent,
@@ -4771,7 +4928,8 @@ export default function ChatInterface({
             thoughtTime: Math.floor((Date.now() - startTime) / 1000),
             statusLogs: currentLogs,
             responsePhase: currentPhase,
-            effortInfo: currentEffortInfo,
+            effortInfo: currentEffortInfo, swarmState: currentSwarmState,
+            clientApprovals: applyApprovalStatuses(currentApprovals),
             effortRecovery: currentEffortRecovery,
             sources: currentSources,
             webSearch: currentWebSearch,
@@ -5050,10 +5208,11 @@ export default function ChatInterface({
         }
 
         if (activeConvId) {
-          let finalDbContent = streamingContent;
+          let finalDbAnswer = streamingContent;
           for (const [p, url] of Object.entries(imageReplacementsRef.current)) {
-            finalDbContent = finalDbContent.replace(`[GENERATE_IMAGE: ${p}]`, `![${p}](${url})`);
+            finalDbAnswer = finalDbAnswer.replace(`[GENERATE_IMAGE: ${p}]`, `![${p}](${url})`);
           }
+          const finalDbContent = composeStreamContent(streamingThinking, finalDbAnswer);
           const userContentWithAttachments =
             currentAttachments && currentAttachments.length > 0
               ? displayContent + `\n\n[ATTACHMENTS_JSON: ${JSON.stringify(currentHistoryAttachments)}]`
@@ -5068,7 +5227,7 @@ export default function ChatInterface({
             {
               conversation_id: activeConvId,
               role: "assistant",
-              content: finalDbContent + `\n\n[META_JSON: ${JSON.stringify({ thoughtTime: Math.floor((Date.now() - startTime) / 1000), model: fallbackModelName || selectedModel, statusLogs: currentLogs, sources: currentSources, webSearch: currentWebSearch, media: currentMedia, searchIntent: currentSearchIntent, effortInfo: currentEffortInfo, effortRecovery: currentEffortRecovery })}]`,
+              content: finalDbContent + `\n\n[META_JSON: ${JSON.stringify({ thoughtTime: Math.floor((Date.now() - startTime) / 1000), model: fallbackModelName || selectedModel, statusLogs: currentLogs, sources: currentSources, webSearch: currentWebSearch, media: currentMedia, searchIntent: currentSearchIntent, effortInfo: currentEffortInfo, swarmState: currentSwarmState, effortRecovery: currentEffortRecovery })}]`,
             },
           ]).select();
           
@@ -5094,11 +5253,12 @@ export default function ChatInterface({
           const newM = [...prev];
           const last = newM[newM.length - 1];
           if (last && last.role === "assistant") {
+            const baseContent = closeUnclosedThink(last.content);
             newM[newM.length - 1] = {
               ...last,
               content:
-                last.content +
-                (last.content ? "\n\n" : "") +
+                baseContent +
+                (baseContent ? "\n\n" : "") +
                 "*[Generation stopped by user]*",
               isStreaming: false,
             };
@@ -5113,9 +5273,10 @@ export default function ChatInterface({
         const last = next[next.length - 1];
         const errorText = friendlyRequestError(error);
         if (last?.role === "assistant" && last.isStreaming) {
+          const baseContent = closeUnclosedThink(last.content);
           next[next.length - 1] = {
             ...last,
-            content: `${last.content}${last.content ? "\n\n" : ""}${errorText}`,
+            content: `${baseContent}${baseContent ? "\n\n" : ""}${errorText}`,
             isStreaming: false,
           };
           return next;
@@ -5136,133 +5297,6 @@ export default function ChatInterface({
     desc: "AI model",
     maxUsage: 1000,
   };
-  const thinkingLevels: Array<{ value: ReasoningEffort; label: string }> = [
-    { value: "low", label: "Light" },
-    { value: "medium", label: "Medium" },
-    { value: "high", label: "Max" },
-  ];
-  const thinkingEffortIndex = Math.max(0, thinkingLevels.findIndex((level) => level.value === reasoningEffort));
-  const thinkingLabel = thinkingLevels[thinkingEffortIndex].label;
-  const thinkingStopPositions = ["10px", "50%", "calc(100% - 10px)"];
-  const setThinkingEffortFromSlider = (value: number) => {
-    const nextLevel = thinkingLevels[value];
-    if (!nextLevel) return;
-    setReasoningEffort(nextLevel.value);
-    if (conversationId) {
-      localStorage.setItem(`void:reasoning-effort:${conversationId}`, nextLevel.value);
-    }
-  };
-  const thinkingEffortSelectorJsx = (
-    <div className="relative shrink-0">
-      <motion.button
-        type="button"
-        whileTap={{ scale: 0.97 }}
-        onClick={() => {
-          setIsThinkingEffortOpen((open) => !open);
-        }}
-        className={`flex max-w-full items-center gap-1.5 rounded-full px-2.5 py-1.5 text-sm font-medium transition-colors duration-200 ${
-          isThinkingEffortOpen
-            ? "bg-gray-200 text-gray-900 dark:bg-[#3A3A3A] dark:text-white"
-            : "text-gray-600 hover:bg-gray-100 hover:text-gray-900 dark:text-gray-300 dark:hover:bg-[#303030] dark:hover:text-white"
-        }`}
-        aria-expanded={isThinkingEffortOpen}
-        aria-haspopup="dialog"
-        aria-label={`Thinking effort: ${thinkingLabel}`}
-        title={`Thinking effort: ${thinkingLabel}`}
-      >
-        <AnimatePresence mode="wait" initial={false}>
-          <motion.span
-            key={thinkingLabel}
-            initial={{ opacity: 0, y: 3 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -3 }}
-            transition={{ duration: 0.14, ease: "easeOut" }}
-          >
-            {thinkingLabel}
-          </motion.span>
-        </AnimatePresence>
-        <motion.div animate={{ rotate: isThinkingEffortOpen ? 180 : 0 }} transition={{ duration: 0.18, ease: "easeOut" }}>
-          <ChevronDown size={14} aria-hidden="true" />
-        </motion.div>
-      </motion.button>
-
-      {isThinkingEffortOpen && (
-        <button
-          type="button"
-          className="fixed inset-0 z-[55] cursor-default bg-transparent"
-          onClick={() => setIsThinkingEffortOpen(false)}
-          aria-label="Close thinking effort"
-        />
-      )}
-
-      <AnimatePresence>
-        {isThinkingEffortOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: 8, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.96 }}
-            transition={{ type: "spring", stiffness: 460, damping: 32, mass: 0.7 }}
-            className="void-menu absolute bottom-full left-0 z-[60] mb-3 w-56 max-w-[calc(100vw-2rem)] overflow-hidden rounded-2xl border border-gray-200 bg-white p-3.5 shadow-2xl sm:left-auto sm:right-0 dark:border-[#454545] dark:bg-[#303030]"
-            role="dialog"
-            aria-label="Thinking effort"
-          >
-            <div className="mb-3 flex items-center justify-center text-base font-semibold text-gray-900 dark:text-white">
-              <AnimatePresence mode="wait" initial={false}>
-                <motion.span
-                  key={thinkingLabel}
-                  initial={{ opacity: 0, y: 4, filter: "blur(2px)" }}
-                  animate={{ opacity: 1, y: 0, filter: "blur(0px)" }}
-                  exit={{ opacity: 0, y: -4, filter: "blur(2px)" }}
-                  transition={{ duration: 0.16, ease: "easeOut" }}
-                >
-                  {thinkingLabel}
-                </motion.span>
-              </AnimatePresence>
-            </div>
-            <div className="relative h-8 min-w-0">
-              <div className="absolute inset-x-3 top-1/2 h-5 -translate-y-1/2">
-                <div className="absolute inset-0 overflow-hidden rounded-full bg-gray-200 dark:bg-[#4A4A4A]">
-                  <motion.div
-                    className="absolute inset-y-0 left-0 overflow-hidden rounded-full bg-white"
-                    animate={{ width: thinkingStopPositions[thinkingEffortIndex] }}
-                    transition={{ duration: .18, ease: 'easeOut' }}
-                  >
-                    <ThinkingEnergy active={thinkingEffortIndex === 2} />
-                  </motion.div>
-                </div>
-                <motion.div
-                  className="pointer-events-none absolute top-1/2 z-20 h-6 w-6 rounded-full border border-gray-300 bg-white shadow-md dark:border-[#606060] dark:bg-[#F5F5F5]"
-                  animate={{ left: thinkingStopPositions[thinkingEffortIndex], x: "-50%", y: "-50%" }}
-                  transition={{ type: "spring", stiffness: 330, damping: 28, mass: 0.72 }}
-                />
-                <input
-                  type="range"
-                  min="0"
-                  max="2"
-                  step="1"
-                  value={thinkingEffortIndex}
-                  onInput={(event) => setThinkingEffortFromSlider(Number(event.currentTarget.value))}
-                  className="thinking-range absolute inset-0 z-30 h-full w-full cursor-pointer appearance-none opacity-0"
-                  aria-label="Thinking effort"
-                  aria-valuetext={thinkingLabel}
-                  title="Drag to choose thinking effort"
-                />
-              </div>
-            </div>
-            <div className="mt-2 flex justify-between text-[11px] text-gray-500 dark:text-gray-400">
-              {thinkingLevels.map((level, index) => (
-                <button key={level.value} type="button" aria-pressed={reasoningEffort === level.value}
-                  onClick={() => setThinkingEffortFromSlider(index)}
-                  className="rounded-md px-2 py-1 hover:bg-gray-100 focus-visible:outline-2 focus-visible:outline-gray-500 dark:hover:bg-white/10">
-                  {level.label}
-                </button>
-              ))}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </div>
-  );
 
   const AttachmentChip = () => {
     if (attachments.length === 0) return null;
@@ -5442,8 +5476,10 @@ const handleRegenerate = async (index: number) => {
 
   try {
     let streamingContent = "";
+    let streamingThinking = "";
     let currentPhase: ResponsePhase = "thinking";
-    let currentEffortInfo: EffortInfo | undefined;
+    let currentEffortInfo: EffortInfo | undefined; let currentSwarmState: SwarmState | undefined;
+    let currentApprovals: ClientToolApproval[] = [];
     let currentEffortRecovery: string | undefined;
     let currentLogs: ProgressLog[] = [];
     let currentSources: string[] = [];
@@ -5499,7 +5535,7 @@ const handleRegenerate = async (index: number) => {
 
         attachments: regenerateAttachments,
         conversationId: agentSessionIdRef.current,
-        routingOverride: await deviceRoutingOverride(),
+        routingOverride: await deviceRoutingOverride(liveRoutingOverrideRef.current, hasLiveRoutingOverrideRef.current),
         userId: userId,
           userEmail: userEmail,
         isWebSearch: isWebSearch,
@@ -5529,6 +5565,7 @@ const handleRegenerate = async (index: number) => {
             try {
               const data = JSON.parse(line.slice(6));
               workspaceStreamEvent(data);
+              if (data.type === 'client_tool') currentApprovals = mergeClientToolApproval(currentApprovals, data);
               if (data.type === 'model_runtime' || data.type === 'model_route') currentLogs = [...currentLogs, progressLogForEvent(data)];
               currentPhase = responsePhaseForEvent(data, currentPhase);
               if (data.type === "effort") currentEffortInfo = data;
@@ -5552,8 +5589,12 @@ const handleRegenerate = async (index: number) => {
                 currentMedia = mergeMediaPayload(currentMedia, data);
               } else if (data.type === "media_status") {
                 currentLogs = [...currentLogs, progressLogForEvent(data)];
+              } else if (data.type === "thinking_delta") {
+                streamingThinking += typeof data.content === 'string' ? data.content : '';
+              } else if (data.type === "thinking_reset" || data.type === "response_reset") {
+                streamingThinking = "";
               } else if (data.type === "text") {
-                streamingContent += data.content;
+                streamingContent += typeof data.content === 'string' ? data.content : '';
               } else if (data.type === "reset") {
                 streamingContent = "";
               } else if (data.type === "error") {
@@ -5569,6 +5610,8 @@ const handleRegenerate = async (index: number) => {
                 currentLogs = [...currentLogs, ...progress.map((log) => ({ ...log, action: log.action || "Reviewing your request", query: log.query || "" }))];
               } else if (data.type === "agent_result") {
                 currentLogs = [...currentLogs, progressLogForEvent(data)];
+              } else if (data.type === "swarm_update") {
+                currentSwarmState = data as SwarmState;
               }
 
             } catch (e) {}
@@ -5581,10 +5624,11 @@ const handleRegenerate = async (index: number) => {
                 if (target && target.role === "assistant") {
                   newM[targetIndex] = {
                     ...target,
-                    content: streamingContent,
+                    content: composeStreamContent(streamingThinking, streamingContent),
                     statusLogs: currentLogs,
                     responsePhase: currentPhase,
-                    effortInfo: currentEffortInfo,
+                    effortInfo: currentEffortInfo, swarmState: currentSwarmState,
+                    clientApprovals: applyApprovalStatuses(currentApprovals),
                     effortRecovery: currentEffortRecovery,
                     sources: currentSources,
                     webSearch: currentWebSearch,
@@ -5605,10 +5649,11 @@ const handleRegenerate = async (index: number) => {
       const targetIndex = newM.findIndex((message) => message.id === replacementId);
       const target = newM[targetIndex];
       if (target && target.role === "assistant") {
-        let finalContent = normalizeGeneratedBreakTags(streamingContent);
+        let finalAnswer = normalizeGeneratedBreakTags(streamingContent);
         for (const [prompt, url] of Object.entries(imageReplacementsRef.current)) {
-          finalContent = finalContent.replace(`[GENERATE_IMAGE: ${prompt}]`, `![${prompt}](${url})`);
+          finalAnswer = finalAnswer.replace(`[GENERATE_IMAGE: ${prompt}]`, `![${prompt}](${url})`);
         }
+        const finalContent = composeStreamContent(streamingThinking, finalAnswer);
         newM[targetIndex] = {
           ...target,
           content: finalContent,
@@ -5616,7 +5661,8 @@ const handleRegenerate = async (index: number) => {
           thoughtTime: Math.floor((Date.now() - startTime) / 1000),
           statusLogs: currentLogs,
           responsePhase: currentPhase,
-          effortInfo: currentEffortInfo,
+          effortInfo: currentEffortInfo, swarmState: currentSwarmState,
+          clientApprovals: applyApprovalStatuses(currentApprovals),
           effortRecovery: currentEffortRecovery,
           sources: currentSources,
           webSearch: currentWebSearch,
@@ -5635,11 +5681,12 @@ const handleRegenerate = async (index: number) => {
     });
 
     if (!isIncognito && conversationId) {
-      let finalDbContent = normalizeGeneratedBreakTags(streamingContent);
+      let finalDbAnswer = normalizeGeneratedBreakTags(streamingContent);
       for (const [p, url] of Object.entries(imageReplacementsRef.current)) {
-        finalDbContent = finalDbContent.replace(`[GENERATE_IMAGE: ${p}]`, `![${p}](${url})`);
+        finalDbAnswer = finalDbAnswer.replace(`[GENERATE_IMAGE: ${p}]`, `![${p}](${url})`);
       }
-      const persistedContent = finalDbContent + `\n\n[META_JSON: ${JSON.stringify({ thoughtTime: Math.floor((Date.now() - startTime) / 1000), model: fallbackModelName || selectedModel, statusLogs: currentLogs, sources: currentSources, webSearch: currentWebSearch, media: currentMedia, searchIntent: currentSearchIntent, effortInfo: currentEffortInfo, effortRecovery: currentEffortRecovery })}]`;
+      const finalDbContent = composeStreamContent(streamingThinking, finalDbAnswer);
+      const persistedContent = finalDbContent + `\n\n[META_JSON: ${JSON.stringify({ thoughtTime: Math.floor((Date.now() - startTime) / 1000), model: fallbackModelName || selectedModel, statusLogs: currentLogs, sources: currentSources, webSearch: currentWebSearch, media: currentMedia, searchIntent: currentSearchIntent, effortInfo: currentEffortInfo, swarmState: currentSwarmState, effortRecovery: currentEffortRecovery })}]`;
       const persistQuery = originalAssistant.id
         ? supabase.from("messages").update({ content: persistedContent }).eq("id", originalAssistant.id).select()
         : supabase.from("messages").insert([{
@@ -5672,11 +5719,12 @@ const handleRegenerate = async (index: number) => {
         const targetIndex = newM.findIndex((message) => message.id === replacementId);
         const target = newM[targetIndex];
         if (target && target.role === "assistant") {
+          const baseContent = closeUnclosedThink(target.content);
           newM[targetIndex] = {
             ...target,
             content:
-              target.content +
-              (target.content ? "\n\n" : "") +
+              baseContent +
+              (baseContent ? "\n\n" : "") +
               "*[Generation stopped by user]*",
             isStreaming: false,
           };
@@ -5694,13 +5742,25 @@ const handleRegenerate = async (index: number) => {
 };
 
 const handleIncognitoToggle = () => {
-  setIsIncognito(!isIncognito);
-  setIsIncognitoAnimating(true);
-  setTimeout(() => setIsIncognitoAnimating(false), 600);
+  const nextIncognito = !isIncognito;
+  setIsIncognito(nextIncognito);
+  setIncognitoTransition(nextIncognito ? "entering" : "exiting");
+  setIncognitoPulseKey((prev) => prev + 1);
+  if (incognitoAnimTimerRef.current) clearTimeout(incognitoAnimTimerRef.current);
+  incognitoAnimTimerRef.current = setTimeout(() => {
+    setIncognitoTransition("idle");
+    incognitoAnimTimerRef.current = null;
+  }, 560);
 };
 
 const topControlsJsx = (
-  <div className="w-full flex items-center justify-between px-3 sm:px-6 py-2.5 bg-gray-50 dark:bg-[#1E1E1E] border-b border-gray-200 dark:border-[#2A2A2A] shrink-0 z-20">
+  <div
+    className={`w-full flex items-center justify-between px-3 sm:px-6 py-2.5 shrink-0 z-20 transition-colors duration-300 ${
+      isIncognito
+        ? "bg-[#f2f2f4] dark:bg-[#1E1E1E] border-b border-transparent"
+        : "bg-gray-50 dark:bg-[#1E1E1E] border-b border-gray-200 dark:border-[#2A2A2A]"
+    }`}
+  >
     <div className="flex items-center gap-2">
       <button
         onClick={toggleSidebar}
@@ -5720,18 +5780,23 @@ const topControlsJsx = (
 
     <div className="flex items-center gap-2">
       <button
+        type="button"
+        aria-pressed={isIncognito}
+        aria-label={isIncognito ? "Turn off incognito mode" : "Turn on incognito mode"}
         onClick={handleIncognitoToggle}
-        className={`flex items-center gap-2 px-3 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-colors ${
+        className={`group inline-flex items-center gap-2 px-3 py-1.5 rounded-full text-xs sm:text-sm font-medium transition-all duration-200 active:scale-[0.97] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-neutral-500/60 ${
           isIncognito
-            ? "bg-purple-100 dark:bg-purple-900/40 text-purple-700 dark:text-purple-200 border border-purple-300 dark:border-purple-700/40"
+            ? "bg-neutral-900 text-white border border-neutral-800 hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-950 dark:border-neutral-100 dark:hover:bg-white shadow-xs"
             : "bg-white dark:bg-[#2A2A2A] text-gray-600 dark:text-gray-400 hover:text-gray-900 dark:hover:text-gray-200 border border-gray-300 dark:border-[#3A3A3A]"
         }`}
       >
-        <Ghost
+        <IncognitoIcon
+          active={isIncognito}
+          transition={incognitoTransition}
+          pulseKey={incognitoPulseKey}
           size={16}
-          className={isIncognitoAnimating ? "animate-ghost-eyes" : ""}
         />
-        {isIncognito ? "Incognito On" : "Incognito Off"}
+        <span>{isIncognito ? "Incognito On" : "Incognito Off"}</span>
       </button>
     </div>
   </div>
@@ -6117,29 +6182,6 @@ return (
     ref={containerRef}
     className="flex h-full w-full relative overflow-hidden bg-white dark:bg-[#1E1E1E]"
   >
-    <AnimatePresence>
-      {isIncognito && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 1.2, ease: "easeInOut" }}
-          className="absolute inset-0 pointer-events-none z-50 overflow-hidden"
-        >
-          {/* Base thick purple edge shadow - Hardware accelerated box-shadow */}
-          <div className="absolute inset-0 shadow-[inset_0_0_120px_rgba(107,33,168,0.4)] dark:shadow-[inset_0_0_160px_rgba(126,34,206,0.4)] pointer-events-none" />
-          
-          {/* Single lightweight pulsing edge gradient without mix-blend-mode or rotate/scale for maximum framerate */}
-          <motion.div
-            animate={{ 
-              opacity: [0.4, 0.8, 0.4],
-            }}
-            transition={{ duration: 6, repeat: Infinity, ease: "easeInOut" }}
-            className="absolute inset-0 pointer-events-none bg-[radial-gradient(ellipse_at_center,transparent_60%,rgba(147,51,234,0.3)_100%)] dark:bg-[radial-gradient(ellipse_at_center,transparent_60%,rgba(168,85,247,0.3)_100%)]"
-          />
-        </motion.div>
-      )}
-    </AnimatePresence>
     {isResizingPane && (
       <div className="fixed inset-0 z-[9999] cursor-col-resize" />
     )}
@@ -6150,53 +6192,86 @@ return (
       onDragLeave={handleDragLeave}
       onDrop={handleDrop}
       style={{ width: activeArtifact ? `${100 - artifactWidth}%` : "100%" }}
-      className={`relative h-full flex flex-col ease-in-out ${!isResizingPane ? "transition-all duration-300" : ""} ${activeArtifact ? "border-r border-gray-200 dark:border-[#3A3A3A]" : ""}`}
+      className={`relative h-full flex flex-col ease-in-out ${
+        !isResizingPane ? "transition-[width,background-color] duration-300" : "transition-colors duration-300"
+      } ${isIncognito ? "bg-[#f2f2f4] dark:bg-[#1E1E1E]" : ""} ${
+        activeArtifact ? "border-r border-gray-200 dark:border-[#3A3A3A]" : ""
+      }`}
     >
+      {topControlsJsx}
       <div
-        className={`flex flex-col h-full w-full relative overflow-hidden ${hasActiveChat ? "hidden" : ""} ${activeArtifact ? "px-4" : ""}`}
+        data-incognito-frame={isIncognito ? "true" : "false"}
+        className={`flex-1 min-h-0 flex flex-col relative overflow-hidden transition-[margin,border-radius,background-color,border-color,box-shadow] duration-300 ease-out ${
+          isIncognito
+            ? "mx-2 mb-2 sm:mx-3 sm:mb-3 rounded-2xl border border-neutral-300/95 bg-white shadow-[0_1px_3px_rgba(0,0,0,0.05),inset_0_0_28px_rgba(0,0,0,0.03)] dark:border-[#3A3A3F] dark:bg-[#141416] dark:shadow-[inset_0_1px_0_rgba(255,255,255,0.06),inset_0_0_48px_rgba(0,0,0,0.5)]"
+            : "border border-transparent bg-transparent"
+        }`}
       >
-        {topControlsJsx}
-
-        <div className="flex-1 flex flex-col items-center justify-center w-full px-4 pb-20">
-          <div className="flex items-center justify-center gap-3 md:gap-4 mb-12 flex-wrap">
-            <motion.img 
-              initial={{ opacity: 0, scale: 0.8 }}
+        <AnimatePresence>
+          {isIncognito && (
+            <motion.div
+              key="incognito-frame-aura"
+              aria-hidden="true"
+              initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, scale: 0.992 }}
               animate={{ opacity: 1, scale: 1 }}
-              transition={{ duration: 0.4 }}
-              src="/void%20logo.png" 
-              alt="VOID Logo" 
-              className="w-10 h-10 md:w-12 md:h-12 object-contain bg-transparent border-none shadow-none outline-none dark:invert shrink-0" 
+              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, scale: 0.995 }}
+              transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }}
+              className="pointer-events-none absolute inset-0 z-40 rounded-2xl ring-1 ring-inset ring-black/[0.04] dark:ring-white/[0.07]"
             />
-            <motion.h1
-              className="text-4xl md:text-5xl text-gray-900 dark:text-gray-100 font-serif tracking-tight text-center flex justify-center flex-wrap"
-              initial="hidden"
-              animate="visible"
-              variants={{
-                hidden: { opacity: 0 },
-                visible: { opacity: 1, transition: { staggerChildren: 0.04, delayChildren: 0.1 } }
-              }}
-            >
-              {`${getGreeting()}, ${extractFirstName(userName)}.`.split("").map((char, i) => (
-                <motion.span
-                  key={i}
-                  variants={{
-                    hidden: { opacity: 0, y: 8, filter: "blur(4px)" },
-                    visible: { opacity: 1, y: 0, filter: "blur(0px)" }
-                  }}
-                  className={char === " " ? "w-3 md:w-4 inline-block" : "inline-block"}
-                >
-                  {char}
-                </motion.span>
-              ))}
-            </motion.h1>
-          </div>
+          )}
+        </AnimatePresence>
 
-          <motion.div
-            initial={{ opacity: 0, y: 15, scale: 0.98 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            transition={{ delay: 0.2, duration: 0.5, ease: "easeOut" }}
-            className="w-full max-w-3xl lg:max-w-4xl xl:max-w-5xl relative shadow-2xl rounded-2xl"
-          >
+        <div
+          className={`flex flex-col flex-1 min-h-0 w-full relative overflow-hidden ${hasActiveChat ? "hidden" : ""} ${activeArtifact ? "px-4" : ""}`}
+        >
+          <div className="flex-1 flex flex-col items-center justify-center w-full px-4 pb-20">
+            <div className="flex items-center justify-center gap-3 md:gap-4 mb-10 flex-wrap">
+              <motion.img 
+                initial={{ opacity: 0, scale: 0.8 }}
+                animate={{ opacity: 1, scale: 1 }}
+                transition={{ duration: 0.4 }}
+                src="/void%20logo.png" 
+                alt="VOID Logo" 
+                className="w-10 h-10 md:w-12 md:h-12 object-contain bg-transparent border-none shadow-none outline-none dark:invert shrink-0" 
+              />
+              <motion.h1
+                key={isIncognito ? "incognito-hero" : "greeting-hero"}
+                className="text-4xl md:text-5xl text-gray-900 dark:text-gray-100 font-serif tracking-tight text-center flex justify-center flex-wrap"
+                initial="hidden"
+                animate="visible"
+                variants={{
+                  hidden: { opacity: 0 },
+                  visible: { opacity: 1, transition: { staggerChildren: 0.035, delayChildren: 0.06 } }
+                }}
+              >
+                {(isIncognito
+                  ? "You're incognito"
+                  : `${getGreeting()}, ${extractFirstName(userName)}.`
+                ).split("").map((char, i) => (
+                  <motion.span
+                    key={i}
+                    variants={{
+                      hidden: { opacity: 0, y: 8, filter: "blur(4px)" },
+                      visible: { opacity: 1, y: 0, filter: "blur(0px)" }
+                    }}
+                    className={char === " " ? "w-3 md:w-4 inline-block" : "inline-block"}
+                  >
+                    {char}
+                  </motion.span>
+                ))}
+              </motion.h1>
+            </div>
+
+            <motion.div
+              initial={{ opacity: 0, y: 15, scale: 0.98 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              transition={{ delay: 0.2, duration: 0.5, ease: "easeOut" }}
+              className={`w-full max-w-3xl lg:max-w-4xl xl:max-w-5xl relative rounded-2xl ${
+                isIncognito
+                  ? "shadow-sm dark:shadow-[0_10px_30px_rgba(0,0,0,0.45)]"
+                  : "shadow-2xl"
+              }`}
+            >
             <div className="absolute inset-0 bg-white dark:bg-[#2A2A2A] opacity-90 dark:opacity-60 rounded-2xl backdrop-blur-xl border border-gray-200 dark:border-[#3A3A3A]"></div>
             <form
               onSubmit={(e) => {
@@ -6227,8 +6302,8 @@ return (
                 </div>
               )}
 
-              <div className="flex justify-between items-center px-2 pb-2 pt-1">
-                <div className="flex gap-2">
+              <div className="flex justify-between items-center gap-2 px-2 pb-2 pt-1">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
@@ -6240,14 +6315,21 @@ return (
                     whileTap={{ scale: 0.9 }}
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="p-3 rounded-full text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-[#3A3A3A] transition-colors"
+                    className="shrink-0 p-3 rounded-full text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-[#3A3A3A] transition-colors"
                     title="Upload photo or video"
                   >
                     <Plus size={20} />
                   </motion.button>
+                  <ComposerModelSelector
+                    reasoningEffort={reasoningEffort}
+                    onReasoningEffortChange={handleReasoningEffortChange}
+                    onRoutingOverrideChange={handleRoutingOverrideChange}
+                    onActiveModelChange={handleActiveModelChange}
+                    onOpenSettings={onOpenSettings}
+                    disabled={isLoading || isGeneratingImage || isRateLimited}
+                  />
                 </div>
-                <div className="flex items-center gap-2">
-                  {thinkingEffortSelectorJsx}
+                <div className="flex shrink-0 items-center gap-2">
                   <button
                     type="button"
                     onClick={() => setIsVoiceModeActive(true)}
@@ -6290,14 +6372,28 @@ return (
               </div>
             </form>
           </motion.div>
-          
+
+          <AnimatePresence>
+            {isIncognito && (
+              <motion.p
+                key="incognito-empty-note"
+                initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: 4 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                transition={{ duration: 0.22 }}
+                className="mt-5 text-center text-xs text-neutral-500 dark:text-neutral-400"
+              >
+                Incognito chats stay out of your history and aren&apos;t saved.
+              </motion.p>
+            )}
+          </AnimatePresence>
         </div>
       </div>
 
       <motion.div
         initial={{ opacity: 0, y: 10 }}
         animate={{ opacity: 1, y: 0 }}
-        className={`flex flex-col h-full mx-auto relative overflow-hidden transition-all duration-300 ${!hasActiveChat ? "hidden" : ""} ${activeArtifact ? "w-full px-2" : "w-full max-w-4xl xl:max-w-5xl px-2 sm:px-4"}`}
+        className={`flex flex-col flex-1 min-h-0 w-full relative overflow-hidden transition-all duration-300 ${!hasActiveChat ? "hidden" : ""} ${activeArtifact ? "px-2" : "px-2 sm:px-4"}`}
       >
         {selectedMessageForSources && (
           <SourcesModal
@@ -6305,7 +6401,6 @@ return (
             onClose={() => setSelectedMessageForSources(null)}
           />
         )}
-        {topControlsJsx}
 
         <div 
           ref={chatScrollContainerRef}
@@ -6320,7 +6415,7 @@ return (
               userInterruptedScrollRef.current = true;
             }
           }}
-          className={`flex-1 overflow-y-auto p-4 md:p-8 space-y-6 scrollbar-hide relative ${isGracefulScrolling ? "is-graceful-scrolling" : ""}`}
+          className={`flex-1 overflow-y-auto p-4 md:p-8 space-y-1.5 scrollbar-hide relative ${isGracefulScrolling ? "is-graceful-scrolling" : ""}`}
         >
           {messages.map((msg, index) => (
             <motion.div
@@ -6328,7 +6423,7 @@ return (
               animate={{ opacity: 1, y: 0, scale: 1 }}
               transition={{ duration: 0.2, ease: "easeOut" }}
               key={msg.id || `${msg.role}-${index}`}
-              className={`w-full min-w-0 max-w-4xl xl:max-w-5xl mx-auto flex graceful-message-item ${msg.role === "user" ? "justify-end" : "justify-start"} ${chatFontSize === "small" ? "[&_.prose]:text-sm" : chatFontSize === "large" ? "[&_.prose]:text-lg" : "[&_.prose]:text-base"}`}
+              className={`w-full min-w-0 max-w-4xl xl:max-w-5xl mx-auto flex graceful-message-item ${msg.role === "user" ? (index > 0 ? "justify-end mt-2" : "justify-end") : "justify-start"} ${chatFontSize === "small" ? "[&_.prose]:text-sm" : chatFontSize === "large" ? "[&_.prose]:text-lg" : "[&_.prose]:text-base"}`}
             >
               {msg.role === "user" ? (
                 editingIndex === index ? (
@@ -6415,7 +6510,7 @@ return (
 
                                   attachments: getMessageAttachments(editedMsg),
                                   conversationId: agentSessionIdRef.current,
-                                  routingOverride: await deviceRoutingOverride(),
+                                  routingOverride: await deviceRoutingOverride(liveRoutingOverrideRef.current, hasLiveRoutingOverrideRef.current),
                                   userId: userId,
                                   userEmail: userEmail,
                                   isWebSearch: isWebSearch,
@@ -6429,8 +6524,10 @@ return (
                               let done = false;
                               let buffer = "";
                               let streamingContent = "";
+                              let streamingThinking = "";
                               let currentPhase: ResponsePhase = "thinking";
-                              let currentEffortInfo: EffortInfo | undefined;
+                              let currentEffortInfo: EffortInfo | undefined; let currentSwarmState: SwarmState | undefined;
+                              let currentApprovals: ClientToolApproval[] = [];
                               let currentEffortRecovery: string | undefined;
                               let currentLogs: ProgressLog[] = [];
                               let currentSources: string[] = [];
@@ -6451,6 +6548,7 @@ return (
                                       try {
                                         const data = JSON.parse(line.slice(6));
                                         workspaceStreamEvent(data);
+                                        if (data.type === 'client_tool') currentApprovals = mergeClientToolApproval(currentApprovals, data);
                                         if (data.type === 'model_runtime' || data.type === 'model_route') currentLogs = [...currentLogs, progressLogForEvent(data)];
                                         currentPhase = responsePhaseForEvent(data, currentPhase);
                                         if (data.type === "effort") currentEffortInfo = data;
@@ -6464,7 +6562,9 @@ return (
                                         else if (data.type === "media") currentMedia = mergeMediaPayload(currentMedia, data);
                                         else if (data.type === "media_status") currentLogs = [...currentLogs, progressLogForEvent(data)];
                                         else if (data.type === "searchIntent") currentSearchIntent = { webSearchIntent: data.webSearchIntent, webImageIntent: data.webImageIntent };
-                                        else if (data.type === "text") streamingContent += data.content;
+                                        else if (data.type === "thinking_delta") streamingThinking += typeof data.content === 'string' ? data.content : '';
+                                        else if (data.type === "thinking_reset" || data.type === "response_reset") streamingThinking = "";
+                                        else if (data.type === "text") streamingContent += typeof data.content === 'string' ? data.content : '';
                                         else if (data.type === "reset") streamingContent = "";
                                         else if (data.type === "error") streamingContent += `\n\n${data.error || 'The response could not be completed.'}`;
                                         else if (data.type === "model_fallback") fallbackModelName = data.uiName;
@@ -6476,7 +6576,7 @@ return (
                                        } else if (data.type === "agent_status") {
                                           const progress = visibleProgressLogs([progressLogForEvent(data)]);
                                           currentLogs = [...currentLogs, ...progress.map((log) => ({ ...log, action: log.action || "Reviewing your request", query: log.query || "" }))];
-                                        } else if (data.type === "agent_result") currentLogs = [...currentLogs, progressLogForEvent(data)];
+                                        } else if (data.type === "agent_result") currentLogs = [...currentLogs, progressLogForEvent(data)]; else if (data.type === "swarm_update") currentSwarmState = data as SwarmState;
 
                                       } catch (e) {}
                                     }
@@ -6487,10 +6587,11 @@ return (
                                           if (last && last.role === "assistant") {
                                             newM[newM.length - 1] = {
                                               ...last,
-                                              content: streamingContent,
+                                              content: composeStreamContent(streamingThinking, streamingContent),
                                               statusLogs: currentLogs,
                                               responsePhase: currentPhase,
-                                              effortInfo: currentEffortInfo,
+                                              effortInfo: currentEffortInfo, swarmState: currentSwarmState,
+                                              clientApprovals: applyApprovalStatuses(currentApprovals),
                                               effortRecovery: currentEffortRecovery,
                                               sources: currentSources,
                                               webSearch: currentWebSearch,
@@ -6509,10 +6610,11 @@ return (
                                 if (last?.role === "assistant") {
                                   next[next.length - 1] = {
                                     ...last,
-                                    content: streamingContent,
+                                    content: composeStreamContent(streamingThinking, streamingContent),
                                     statusLogs: currentLogs,
                                     responsePhase: currentPhase,
-                                    effortInfo: currentEffortInfo,
+                                    effortInfo: currentEffortInfo, swarmState: currentSwarmState,
+                                    clientApprovals: applyApprovalStatuses(currentApprovals),
                                     effortRecovery: currentEffortRecovery,
                                     sources: currentSources,
                                     webSearch: currentWebSearch,
@@ -6583,7 +6685,7 @@ return (
                   }
 
                   return (
-                    <div className={`flex flex-col gap-2 group ${messageStyle === "modern" ? "w-full max-w-full items-stretch border-l-2 border-gray-300 pl-4 dark:border-[#4A4A4E]" : "max-w-[80%] items-end"}`}>
+                    <div className={`flex flex-col gap-1 group ${messageStyle === "modern" ? "w-full max-w-full items-stretch border-l-2 border-gray-300 pl-4 dark:border-[#4A4A4E]" : "max-w-[80%] items-end"}`}>
                       {userAttachmentsList?.[0] && (
                         <UserMessageAttachment
                           attachment={userAttachmentsList[0]}
@@ -6598,7 +6700,13 @@ return (
                           onActivate={() => setMobileActiveMessageIndex((prev) => (prev === index ? null : index))}
                         />
                       )}
-                      <div className={`flex items-center gap-1.5 transition-opacity mt-1 ${mobileActiveMessageIndex === index ? "opacity-100" : "opacity-0 sm:group-hover:opacity-100"}`}>
+                      <div
+                        className={`flex items-center gap-1.5 transition-all duration-150 ${
+                          mobileActiveMessageIndex === index || (msg.versions && msg.versions.length > 1)
+                            ? "mt-1 max-h-7 opacity-100"
+                            : "max-h-0 overflow-hidden mt-0 opacity-0 pointer-events-none sm:pointer-events-auto sm:group-hover:max-h-7 sm:group-hover:mt-1 sm:group-hover:opacity-100 sm:group-focus-within:max-h-7 sm:group-focus-within:mt-1 sm:group-focus-within:opacity-100"
+                        }`}
+                      >
                       {msg.versions && msg.versions.length > 1 && (
                         <div className="flex items-center gap-1 bg-gray-100 dark:bg-[#222] px-2 py-0.5 rounded-full border border-gray-200 dark:border-[#333] text-xs">
                           <button
@@ -6700,36 +6808,36 @@ return (
                     <motion.div
                       initial={{ opacity: 0 }}
                       animate={{ opacity: 1 }}
-                      className="flex items-center gap-2 mt-4 text-gray-500 dark:text-gray-400"
+                      className="flex items-center gap-1.5 mt-1.5 text-gray-500 dark:text-gray-400"
                     >
                       <motion.button
                         whileTap={{ scale: 0.9 }}
                         onClick={() => handleCopy(msg.content, index)}
-                        className="p-1.5 hover:bg-gray-200 dark:hover:bg-[#3A3A3A] rounded transition-colors"
+                        className="p-1 hover:bg-gray-200 dark:hover:bg-[#3A3A3A] rounded transition-colors"
                         title="Copy text"
                       >
                         {copiedIndex === index ? (
-                          <Check size={16} className="text-green-500" />
+                          <Check size={15} className="text-green-500" />
                         ) : (
-                          <Copy size={16} />
+                          <Copy size={15} />
                         )}
                       </motion.button>
                       <motion.button
                         whileTap={{ scale: 0.9 }}
                         onClick={() => handleRegenerate(index)}
-                        className="p-1.5 hover:bg-gray-200 dark:hover:bg-[#3A3A3A] rounded transition-colors"
+                        className="p-1 hover:bg-gray-200 dark:hover:bg-[#3A3A3A] rounded transition-colors"
                         title="Regenerate"
                       >
-                        <RefreshCcw size={16} />
+                        <RefreshCcw size={15} />
                       </motion.button>
                       <motion.button
                         whileTap={{ scale: 0.9 }}
                         onClick={() => toggleFeedback(index, "up")}
-                        className={`p-1.5 rounded transition-colors ${feedbackState[index] === "up" ? "bg-gray-200 dark:bg-[#3A3A3A] text-blue-500" : "hover:bg-gray-200 dark:hover:bg-[#3A3A3A]"}`}
+                        className={`p-1 rounded transition-colors ${feedbackState[index] === "up" ? "bg-gray-200 dark:bg-[#3A3A3A] text-blue-500" : "hover:bg-gray-200 dark:hover:bg-[#3A3A3A]"}`}
                         title="Good response"
                       >
                         <ThumbsUp
-                          size={16}
+                          size={15}
                           className={
                             feedbackState[index] === "up"
                               ? "fill-blue-500 text-blue-500"
@@ -6740,11 +6848,11 @@ return (
                       <motion.button
                         whileTap={{ scale: 0.9 }}
                         onClick={() => toggleFeedback(index, "down")}
-                        className={`p-1.5 rounded transition-colors ${feedbackState[index] === "down" ? "bg-gray-200 dark:bg-[#3A3A3A] text-red-500" : "hover:bg-gray-200 dark:hover:bg-[#3A3A3A]"}`}
+                        className={`p-1 rounded transition-colors ${feedbackState[index] === "down" ? "bg-gray-200 dark:bg-[#3A3A3A] text-red-500" : "hover:bg-gray-200 dark:hover:bg-[#3A3A3A]"}`}
                         title="Bad response"
                       >
                         <ThumbsDown
-                          size={16}
+                          size={15}
                           className={
                             feedbackState[index] === "down"
                               ? "fill-red-500 text-red-500"
@@ -6761,28 +6869,36 @@ return (
           {isLoading &&
             (!messages[messages.length - 1] ||
               messages[messages.length - 1].role !== "assistant") && (
-              <DynamicLoader
-                stage={loadingStage}
-                webSearchEnabled={isWebSearch}
-                isGeneratingImage={isGeneratingImage}
-                prompt={
-                  messages[messages.length - 1]?.role === "user"
-                    ? messages[messages.length - 1]?.content
-                    : messages.length > 1
-                    ? messages[messages.length - 2]?.content
-                    : ""
-                }
-                statusLogs={
-                  messages[messages.length - 1]?.role === "assistant"
-                    ? messages[messages.length - 1]?.statusLogs
-                    : undefined
-                }
-              />
+              <div className="w-full max-w-4xl xl:max-w-5xl mx-auto">
+                <DynamicLoader
+                  stage={loadingStage}
+                  webSearchEnabled={isWebSearch}
+                  isGeneratingImage={isGeneratingImage}
+                  prompt={
+                    messages[messages.length - 1]?.role === "user"
+                      ? messages[messages.length - 1]?.content
+                      : messages.length > 1
+                      ? messages[messages.length - 2]?.content
+                      : ""
+                  }
+                  statusLogs={
+                    messages[messages.length - 1]?.role === "assistant"
+                      ? messages[messages.length - 1]?.statusLogs
+                      : undefined
+                  }
+                />
+              </div>
             )}
           <div ref={messagesEndRef} className="h-20" />
         </div>
 
-        <div className="shrink-0 p-4 bg-gradient-to-t from-gray-50 via-gray-50 dark:from-[#1E1E1E] dark:via-[#1E1E1E] to-transparent pt-10 relative z-20">
+        <div
+          className={`shrink-0 p-4 bg-gradient-to-t ${
+            isIncognito
+              ? "from-white via-white dark:from-[#141416] dark:via-[#141416]"
+              : "from-gray-50 via-gray-50 dark:from-[#1E1E1E] dark:via-[#1E1E1E]"
+          } to-transparent pt-10 relative z-20 transition-colors duration-300`}
+        >
           <AnimatePresence>
             {userHasScrolledUp && (
               <ScrollToLatestButton loading={isLoading || messages.some(message => message.isStreaming) || Object.keys(revealingParts).length > 0}
@@ -6825,8 +6941,8 @@ return (
                 readOnly={isVoiceModeActive}
                 disabled={isLoading || isRateLimited}
               />
-              <div className="flex justify-between items-center px-2 pb-2 pt-1">
-                <div className="flex gap-2">
+              <div className="flex justify-between items-center gap-2 px-2 pb-2 pt-1">
+                <div className="flex min-w-0 flex-1 items-center gap-1.5">
                   <input
                     type="file"
                     accept="image/jpeg,image/png,image/gif,image/webp,video/mp4,video/webm,video/quicktime,application/pdf,text/plain,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
@@ -6837,14 +6953,21 @@ return (
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    className="p-2 rounded-xl text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-[#3A3A3A] transition-colors"
+                    className="shrink-0 p-2 rounded-xl text-gray-500 dark:text-gray-400 hover:text-gray-900 dark:hover:text-white hover:bg-gray-100 dark:hover:bg-[#3A3A3A] transition-colors"
                     title="Upload photo or video"
                   >
                     <Plus size={20} />
                   </button>
+                  <ComposerModelSelector
+                    reasoningEffort={reasoningEffort}
+                    onReasoningEffortChange={handleReasoningEffortChange}
+                    onRoutingOverrideChange={handleRoutingOverrideChange}
+                    onActiveModelChange={handleActiveModelChange}
+                    onOpenSettings={onOpenSettings}
+                    disabled={isLoading || isGeneratingImage || isRateLimited}
+                  />
                 </div>
-                <div className="flex items-center gap-2">
-                  {thinkingEffortSelectorJsx}
+                <div className="flex shrink-0 items-center gap-2">
                   <VoiceAgent
                     active={isVoiceModeActive}
                     onVoiceModeChange={setIsVoiceModeActive}
@@ -6906,6 +7029,7 @@ return (
           
         </div>
       </motion.div>
+      </div>
     </div>
 
     <AnimatePresence>

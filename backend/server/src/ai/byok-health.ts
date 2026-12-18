@@ -31,9 +31,12 @@ export function recordByokOutcome(userId: string, providerId: string, modelId: s
       && (previous.checkedAt! > (details.startedAt ?? 0) || previous.retryAt! > Date.now())) return;
     if (success) runtimeHealth.set(id, { status: 'healthy', retryAt: null, checkedAt: Date.now() });
     else {
-      const error = details.error as { status?: number; statusCode?: number; message?: string } | undefined;
+      const error = details.error as { status?: number; statusCode?: number; message?: string; rateLimit?: { retryAfterMs?: number; limitScope?: string } } | undefined;
       const rateLimited = error?.status === 429 || error?.statusCode === 429 || /\b429\b|rate.?limit|too many requests|quota/i.test(error?.message || '');
-      runtimeHealth.set(id, { status: rateLimited ? 'rate_limited' : 'unavailable', retryAt: Date.now() + (rateLimited ? 60_000 : 30_000), checkedAt: Date.now() });
+      const retryMs = error?.rateLimit?.retryAfterMs
+        ? Math.min(24 * 60 * 60_000, Math.max(4_000, error.rateLimit.retryAfterMs))
+        : rateLimited ? 60_000 : 30_000;
+      runtimeHealth.set(id, { status: rateLimited ? 'rate_limited' : 'unavailable', retryAt: Date.now() + retryMs, checkedAt: Date.now() });
     }
     if (runtimeHealth.size > MAX_ENTRIES) runtimeHealth.delete(runtimeHealth.keys().next().value!);
   }

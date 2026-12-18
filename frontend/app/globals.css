@@ -8,11 +8,15 @@
 :root {
   --background: #f9fafb;
   --foreground: #111827;
+  --void-skeleton-bg: rgba(0, 0, 0, 0.065);
+  --void-skeleton-sheen: rgba(255, 255, 255, 0.55);
 }
 
 .dark {
   --background: #1E1E1E;
   --foreground: #f3f4f6;
+  --void-skeleton-bg: rgba(255, 255, 255, 0.075);
+  --void-skeleton-sheen: rgba(255, 255, 255, 0.095);
 }
 
 @theme inline {
@@ -58,18 +62,39 @@ body {
   border: 1px solid var(--void-menu-border) !important;
   background: var(--void-menu-bg) !important;
   color: var(--void-menu-text);
-  backdrop-filter: blur(24px) saturate(0);
-  -webkit-backdrop-filter: blur(24px) saturate(0);
-  box-shadow: 0 16px 48px rgba(0, 0, 0, .22), inset 0 1px 0 rgba(255, 255, 255, .06);
+  backdrop-filter: blur(10px) saturate(0);
+  -webkit-backdrop-filter: blur(10px) saturate(0);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, .20), inset 0 1px 0 rgba(255, 255, 255, .06);
   max-width: calc(100vw - 24px);
   overscroll-behavior: contain;
+}
+.void-menu-solid,
+.void-menu-solid[role="menu"],
+.void-menu-solid[role="listbox"] {
+  border-radius: 14px !important;
+  border: 1px solid #e4e4e7 !important;
+  background: #ffffff !important;
+  color: #18181b !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.14) !important;
+  max-width: calc(100vw - 24px);
+  overscroll-behavior: contain;
+}
+.dark .void-menu-solid,
+.dark .void-menu-solid[role="menu"],
+.dark .void-menu-solid[role="listbox"] {
+  background: #18181a !important;
+  border-color: rgba(255, 255, 255, 0.11) !important;
+  color: #f4f4f5 !important;
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.48) !important;
 }
 .void-select-trigger {
   border-radius: 12px !important;
   border: 1px solid var(--void-menu-border) !important;
   background: var(--void-menu-bg) !important;
   color: var(--void-menu-text);
-  transition: border-color .18s, background .18s, box-shadow .18s;
+  transition: border-color .14s ease, background .14s ease, box-shadow .14s ease;
   cursor: pointer;
   outline: none;
 }
@@ -137,7 +162,7 @@ body {
   border: 1px solid transparent;
   border-radius: 50%;
   background: #292929;
-  transition: border-color .2s, background-color .2s;
+  transition: border-color .15s ease, background-color .15s ease, transform .15s ease; will-change: transform;
 }
 .orchestration-primary .orchestration-provider-icon {
   width: var(--primary-size);
@@ -238,16 +263,6 @@ body {
   scrollbar-width: none !important;
 }
 
-@keyframes ghost-eyes-move {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-2px); }
-  75% { transform: translateX(2px); }
-}
-
-.animate-ghost-eyes path:nth-child(1),
-.animate-ghost-eyes path:nth-child(2) {
-  animation: ghost-eyes-move 0.6s ease-in-out;
-}
 
 @keyframes shimmer {
   0% { background-position: 200% 0; }
@@ -386,9 +401,41 @@ body {
 @keyframes response-turn { to { transform: rotate(360deg); } }
 @keyframes response-breathe { 50% { opacity: 0.65; } }
 .response-activity-icon { animation: response-turn 5s linear infinite; }
+@keyframes void-skeleton-sweep {
+  0% { transform: translate3d(-110%, 0, 0); }
+  100% { transform: translate3d(110%, 0, 0); }
+}
+.void-skeleton {
+  position: relative;
+  overflow: hidden;
+  isolation: isolate;
+  pointer-events: none;
+  background: var(--void-skeleton-bg);
+}
+.void-skeleton-dark {
+  --void-skeleton-bg: rgba(255, 255, 255, 0.075);
+  --void-skeleton-sheen: rgba(255, 255, 255, 0.095);
+}
+.void-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(
+    108deg,
+    transparent 24%,
+    var(--void-skeleton-sheen) 50%,
+    transparent 76%
+  );
+  transform: translate3d(-110%, 0, 0);
+  will-change: transform;
+  animation: void-skeleton-sweep 1.85s cubic-bezier(0.4, 0, 0.2, 1) infinite;
+}
+
 .response-activity > span { animation: response-breathe 2.6s ease-in-out infinite; }
 @media (prefers-reduced-motion: reduce) {
   .void-sidebar, .void-sidebar *, .response-activity * { animation: none !important; transition: none !important; }
   .void-sidebar button > svg { transform: none !important; }
+  .void-skeleton::after { display: none; animation: none; }
   .thinking-energy { display: none; }
 }

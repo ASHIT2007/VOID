@@ -5,8 +5,120 @@ import type {
   Platform,
 } from '@void/shared/types.js';
 import { BaseProvider, type CompletionOptions } from './base.js';
+
+export type OpenAICompatReasoningEffort = NonNullable<CompletionOptions['reasoning_effort']> | 'max';
+export type OpenAICompatCompletionOptions = Omit<CompletionOptions, 'reasoning_effort'> & {
+  reasoning_effort?: OpenAICompatReasoningEffort;
+};
 import { safeProviderRequest } from '../lib/safe-provider-request.js';
+import { extractRateLimitFeedback, parseDurationHeader } from '../lib/rate-limit-headers.js';
 import { createHash } from 'node:crypto';
+
+type ErrorPayload = {
+  error?: {
+    message?: unknown;
+    code?: unknown;
+    type?: unknown;
+    param?: unknown;
+  } | string;
+  message?: unknown;
+};
+
+interface ExtractedErrorFields {
+  rawMessage: string;
+  rawCode: string;
+  rawType: string;
+  rawParam: string;
+}
+
+/** Extract error metadata safely without forwarding raw upstream payloads. */
+function extractErrorFields(payload: unknown): ExtractedErrorFields {
+  if (!payload || typeof payload !== 'object') {
+    return { rawMessage: '', rawCode: '', rawType: '', rawParam: '' };
+  }
+  const obj = payload as ErrorPayload;
+  if (typeof obj.error === 'string') {
+    return { rawMessage: obj.error, rawCode: '', rawType: '', rawParam: '' };
+  }
+  const errObj = obj.error && typeof obj.error === 'object' ? obj.error : undefined;
+  return {
+    rawMessage: typeof errObj?.message === 'string'
+      ? errObj.message
+      : typeof obj.message === 'string' ? obj.message : '',
+    rawCode: typeof errObj?.code === 'string' || typeof errObj?.code === 'number' ? String(errObj.code) : '',
+    rawType: typeof errObj?.type === 'string' ? errObj.type : '',
+    rawParam: typeof errObj?.param === 'string' ? errObj.param : '',
+  };
+}
+
+/** Map upstream error payloads onto standardized, non-leaking diagnostic tags. */
+function classifyApiDiagnostic(fields: ExtractedErrorFields): string {
+  const limit = fields.rawMessage.match(/(?:tokens|requests) per (?:day|minute|second)/i)?.[0] || '';
+  if (limit) return limit;
+
+  const combined = [fields.rawMessage, fields.rawCode, fields.rawType, fields.rawParam]
+    .filter(Boolean)
+    .join(' ');
+  if (!combined) return '';
+
+  if (/\btool[_ -]?use[_ -]?failed\b|failed_generation|failed to call a function/i.test(combined)) {
+    return 'tool call rejected by model';
+  }
+  if (/decommission|deprecated|retired|model_not_found|does not exist/i.test(combined)) {
+    return 'model does not exist';
+  }
+  if (/context[_ ]?length|maximum context|too many tokens/i.test(combined)) {
+    return 'context length exceeded';
+  }
+  if (
+    /\b(?:tools?|tool_choice|function[_ -]?calling)\b/i.test(combined)
+    && /unsupported|not supported|does not support|not available|unknown|invalid|extra/i.test(combined)
+  ) {
+    return 'tools unsupported';
+  }
+  return '';
+}
+
+function shouldSkip400ParameterRetry(diagnostic: string): boolean {
+  return diagnostic === 'tool call rejected by model'
+    || diagnostic === 'tools unsupported'
+    || diagnostic === 'model does not exist'
+    || diagnostic === 'context length exceeded';
+}
+
+function mentionsStreamOptions(fields: ExtractedErrorFields | null): boolean {
+  if (!fields) return false;
+  return /\bstream_options\b/i.test([fields.rawMessage, fields.rawCode, fields.rawParam].join(' '));
+}
+
+export function reasoningParamsForModel(
+  platform: Platform | string,
+  modelId: string,
+  effort?: OpenAICompatReasoningEffort,
+): Record<string, unknown> {
+  if (!effort) return {};
+  // Groq, OpenAI, and OpenRouter reject non-standard effort values (e.g. 'max' or 'xhigh')
+  // on chat/completions; map 'max' onto the highest API-accepted effort ('high') while
+  // preserving full token headroom and deeper orchestration loops.
+  const apiEffort: 'low' | 'medium' | 'high' = effort === 'max' ? 'high' : effort;
+  if (platform === 'openai') {
+    return /^(?:o[134](?:-|$)|gpt-5)/i.test(modelId) ? { reasoning_effort: apiEffort } : {};
+  }
+  if (platform === 'groq') {
+    if (/^openai\/gpt-oss-(?:20|120)b$/i.test(modelId)) return { reasoning_effort: apiEffort };
+    if (/^qwen\/qwen3/i.test(modelId)) return { reasoning_effort: apiEffort === 'low' ? 'none' : 'default' };
+    return {};
+  }
+  if (platform === 'openrouter') {
+    return /(?:openai\/(?:o[134]|gpt-5|gpt-oss)|anthropic\/claude-(?:3[.-]7|4|sonnet-4|opus-4)|google\/gemini-(?:2\.5|3)|deepseek\/deepseek-r1|qwen\/qwen3)/i.test(modelId)
+      ? { reasoning: { effort: apiEffort } }
+      : {};
+  }
+  if (platform === 'deepseek' && /deepseek-reasoner/i.test(modelId)) {
+    return {};
+  }
+  return {};
+}
 
 /**
  * Generic provider for platforms that use an OpenAI-compatible API.
@@ -32,32 +144,44 @@ export class OpenAICompatProvider extends BaseProvider {
   // Groq reports its account's actual TPM headroom on every response. BYOK
   // routes lack a local quota catalog; do not reserve a full completion again
   // after spending tokens on research. Credentials are never stored here.
-  private observeQuota(response: Response, apiKey: string, modelId: string) {
-    if (this.platform !== 'groq' || !response.headers?.get) return;
-    const raw = response.headers.get('x-ratelimit-remaining-tokens');
-    const remaining = raw === null ? NaN : Number(raw);
-    if (!Number.isFinite(remaining) || remaining < 0) return;
-    const reset = response.headers.get('x-ratelimit-reset-tokens') || '';
-    let resetMs = 0;
-    for (const match of reset.matchAll(/([\d.]+)(ms|s|m|h)/g)) resetMs += Number(match[1]) * ({ ms: 1, s: 1000, m: 60000, h: 3600000 }[match[2]] || 0);
+  private observeQuota(response: Response, apiKey: string, modelId: string, options?: OpenAICompatCompletionOptions) {
+    if (!response.headers?.get) return;
+    const feedback = extractRateLimitFeedback(response, '', this.platform);
+    options?.onQuota?.(feedback);
+    if (feedback.remainingTokens === undefined) return;
+    const resetMs = feedback.resetTokensMs ?? 60_000;
     if (this.tokenBudgets.size >= 512) this.tokenBudgets.delete(this.tokenBudgets.keys().next().value!);
-    this.tokenBudgets.set(this.quotaKey(apiKey, modelId), { remaining, expires: Date.now() + Math.min(60000, resetMs || 60000) });
+    this.tokenBudgets.set(this.quotaKey(apiKey, modelId), { remaining: feedback.remainingTokens, expires: Date.now() + Math.min(60_000, resetMs) });
   }
 
-  private outputBudget(apiKey: string, messages: ChatMessage[], modelId: string, options?: CompletionOptions) {
+  private outputBudget(apiKey: string, messages: ChatMessage[], modelId: string, options?: OpenAICompatCompletionOptions) {
+    const targetMaxTokens = options?.max_tokens ?? (options?.reasoning_effort === 'max' ? 16384 : undefined);
     const budget = this.tokenBudgets.get(this.quotaKey(apiKey, modelId));
-    if (!budget || budget.expires <= Date.now() || !options?.max_tokens) return options?.max_tokens;
-    const input = Math.ceil((JSON.stringify(messages).length + JSON.stringify(options.tools || []).length) / 3) + 128;
-    return Math.min(options.max_tokens, Math.max(128, budget.remaining - input));
+    if (!budget || budget.expires <= Date.now() || !targetMaxTokens) return targetMaxTokens;
+    const input = Math.ceil((JSON.stringify(messages).length + JSON.stringify(options?.tools || []).length) / 3) + 128;
+    return Math.min(targetMaxTokens, Math.max(128, budget.remaining - input));
+  }
+
+  private async readErrorFields(response: Response, useClone: boolean): Promise<ExtractedErrorFields | null> {
+    try {
+      if (useClone && typeof response.clone !== 'function') return null;
+      const source = useClone ? response.clone() : response;
+      const payload = await source.json();
+      return extractErrorFields(payload);
+    } catch {
+      /* Do not expose upstream response bodies or account identifiers. */
+      return null;
+    }
   }
 
   private async apiError(response: Response): Promise<Error> {
-    let limit = '';
-    try {
-      const payload = await response.json() as { error?: { message?: string } };
-      limit = typeof payload.error?.message === 'string' ? payload.error.message.match(/(?:tokens|requests) per (?:day|minute)/i)?.[0] || '' : '';
-    } catch { /* Do not expose upstream response bodies or account identifiers. */ }
-    return Object.assign(new Error(`${this.name} API error ${response.status}${limit ? ` (${limit})` : ''}`), { status: response.status });
+    const fields = await this.readErrorFields(response, false);
+    const diagnostic = fields ? classifyApiDiagnostic(fields) : '';
+    const feedback = extractRateLimitFeedback(response, fields?.rawMessage || '', this.platform);
+    return Object.assign(
+      new Error(`${this.name} API error ${response.status}${diagnostic ? ` (${diagnostic})` : ''}`),
+      { status: response.status, rateLimit: feedback },
+    );
   }
 
   constructor(opts: {
@@ -92,44 +216,112 @@ export class OpenAICompatProvider extends BaseProvider {
     return this.keyless ? {} : { 'Authorization': `Bearer ${apiKey}` };
   }
 
+  private buildRequestBody(
+    apiKey: string,
+    messages: ChatMessage[],
+    modelId: string,
+    options: OpenAICompatCompletionOptions | undefined,
+    stream: boolean,
+    includeReasoning: boolean,
+  ): Record<string, unknown> {
+    const isOpenAIReasoning = this.platform === 'openai' && /^(?:o[134](?:-|$)|gpt-5)/i.test(modelId);
+    const reasoningParams = includeReasoning
+      ? reasoningParamsForModel(this.platform, modelId, options?.reasoning_effort)
+      : {};
+    return {
+      model: modelId,
+      messages,
+      temperature: isOpenAIReasoning ? undefined : options?.temperature,
+      max_tokens: this.outputBudget(apiKey, messages, modelId, options),
+      ...reasoningParams,
+      top_p: this.platform === 'custom' ? undefined : options?.top_p,
+      tools: options?.tools,
+      tool_choice: options?.tool_choice,
+      parallel_tool_calls: this.platform === 'custom' ? undefined : options?.parallel_tool_calls,
+      ...(stream ? {
+        stream: true,
+        // Avoid sending optional extensions to unknown/custom endpoints.
+        stream_options: this.platform === 'openai' || this.platform === 'groq' ? { include_usage: true } : undefined,
+      } : {}),
+    };
+  }
+
+  private async postChatCompletions(
+    apiKey: string,
+    messages: ChatMessage[],
+    modelId: string,
+    options: OpenAICompatCompletionOptions | undefined,
+    stream: boolean,
+  ): Promise<Response> {
+    const url = `${this.baseUrl}/chat/completions`;
+    const headers = {
+      ...this.authHeader(apiKey),
+      'Content-Type': 'application/json',
+      ...this.extraHeaders,
+    };
+    const body = this.buildRequestBody(apiKey, messages, modelId, options, stream, true);
+    const sentReasoning = 'reasoning_effort' in body || 'reasoning' in body;
+    const sentStreamOptions = Boolean(stream && body.stream_options);
+
+    let res = await this.fetchWithTimeout(url, {
+      method: 'POST',
+      signal: options?.signal,
+      headers,
+      body: JSON.stringify(body),
+    }, this.timeoutMs);
+
+    let errorFields = res.status === 400 ? await this.readErrorFields(res, true) : null;
+    let skipParamRetry = errorFields ? shouldSkip400ParameterRetry(classifyApiDiagnostic(errorFields)) : false;
+
+    if (res.status === 400 && !skipParamRetry && (sentReasoning || (sentStreamOptions && mentionsStreamOptions(errorFields)))) {
+      await res.body?.cancel();
+      const stripped = this.buildRequestBody(apiKey, messages, modelId, options, stream, !sentReasoning);
+      delete stripped.reasoning_effort;
+      delete stripped.reasoning;
+      if (this.platform === 'openrouter' || this.platform === 'custom' || mentionsStreamOptions(errorFields)) {
+        delete stripped.stream_options;
+      }
+      res = await this.fetchWithTimeout(url, {
+        method: 'POST',
+        signal: options?.signal,
+        headers,
+        body: JSON.stringify(stripped),
+      }, this.timeoutMs);
+      if (res.status === 400) {
+        errorFields = await this.readErrorFields(res, true);
+        skipParamRetry = errorFields ? shouldSkip400ParameterRetry(classifyApiDiagnostic(errorFields)) : false;
+      }
+    }
+
+    if (res.status === 400 && this.platform === 'custom' && !skipParamRetry) {
+      await res.body?.cancel();
+      res = await this.fetchWithTimeout(url, {
+        method: 'POST',
+        signal: options?.signal,
+        headers,
+        body: JSON.stringify({
+          model: modelId,
+          messages,
+          ...(stream ? { stream: true } : {}),
+          max_completion_tokens: options?.max_tokens,
+          tools: options?.tools,
+          tool_choice: options?.tool_choice,
+        }),
+      }, this.timeoutMs);
+    }
+
+    return res;
+  }
+
   async chatCompletion(
     apiKey: string,
     messages: ChatMessage[],
     modelId: string,
-    options?: CompletionOptions,
+    options?: OpenAICompatCompletionOptions,
   ): Promise<ChatCompletionResponse> {
-    let res = await this.fetchWithTimeout(`${this.baseUrl}/chat/completions`, {
-      method: 'POST',
-      signal: options?.signal,
-      headers: {
-        ...this.authHeader(apiKey),
-        'Content-Type': 'application/json',
-        ...this.extraHeaders,
-      },
-      body: JSON.stringify({
-        model: modelId,
-        messages,
-        temperature: this.platform === 'openai' && /^(?:o[134]|gpt-5)/i.test(modelId) ? undefined : options?.temperature,
-        max_tokens: this.outputBudget(apiKey, messages, modelId, options),
-        reasoning_effort: this.platform === 'groq' && /^openai\/gpt-oss-(?:20|120)b$/.test(modelId) ? options?.reasoning_effort : undefined,
-        top_p: this.platform === 'custom' ? undefined : options?.top_p,
-        tools: options?.tools,
-        tool_choice: options?.tool_choice,
-        parallel_tool_calls: this.platform === 'custom' ? undefined : options?.parallel_tool_calls,
-      }),
-    }, this.timeoutMs);
+    const res = await this.postChatCompletions(apiKey, messages, modelId, options, false);
 
-    if (res.status === 400 && this.platform === 'custom') {
-      await res.body?.cancel();
-      res = await this.fetchWithTimeout(`${this.baseUrl}/chat/completions`, {
-        method: 'POST', signal: options?.signal,
-        headers: { ...this.authHeader(apiKey), 'Content-Type': 'application/json', ...this.extraHeaders },
-        body: JSON.stringify({ model: modelId, messages, max_completion_tokens: options?.max_tokens,
-          tools: options?.tools, tool_choice: options?.tool_choice }),
-      }, this.timeoutMs);
-    }
-
-    this.observeQuota(res, apiKey, modelId);
+    this.observeQuota(res, apiKey, modelId, options);
     if (!res.ok) {
       throw await this.apiError(res);
     }
@@ -156,43 +348,11 @@ export class OpenAICompatProvider extends BaseProvider {
     apiKey: string,
     messages: ChatMessage[],
     modelId: string,
-    options?: CompletionOptions,
+    options?: OpenAICompatCompletionOptions,
   ): AsyncGenerator<ChatCompletionChunk> {
-    let res = await this.fetchWithTimeout(`${this.baseUrl}/chat/completions`, {
-      method: 'POST',
-      signal: options?.signal,
-      headers: {
-        ...this.authHeader(apiKey),
-        'Content-Type': 'application/json',
-        ...this.extraHeaders,
-      },
-      body: JSON.stringify({
-        model: modelId,
-        messages,
-        temperature: this.platform === 'openai' && /^(?:o[134]|gpt-5)/i.test(modelId) ? undefined : options?.temperature,
-        max_tokens: this.outputBudget(apiKey, messages, modelId, options),
-        reasoning_effort: this.platform === 'groq' && /^openai\/gpt-oss-(?:20|120)b$/.test(modelId) ? options?.reasoning_effort : undefined,
-        top_p: this.platform === 'custom' ? undefined : options?.top_p,
-        tools: options?.tools,
-        tool_choice: options?.tool_choice,
-        parallel_tool_calls: this.platform === 'custom' ? undefined : options?.parallel_tool_calls,
-        stream: true,
-        // Avoid sending optional extensions to unknown/custom endpoints.
-        stream_options: this.platform === 'openai' || this.platform === 'groq' ? { include_usage: true } : undefined,
-      }),
-    }, this.timeoutMs);
+    const res = await this.postChatCompletions(apiKey, messages, modelId, options, true);
 
-    if (res.status === 400 && this.platform === 'custom') {
-      await res.body?.cancel();
-      res = await this.fetchWithTimeout(`${this.baseUrl}/chat/completions`, {
-        method: 'POST', signal: options?.signal,
-        headers: { ...this.authHeader(apiKey), 'Content-Type': 'application/json', ...this.extraHeaders },
-        body: JSON.stringify({ model: modelId, messages, stream: true, max_completion_tokens: options?.max_tokens,
-          tools: options?.tools, tool_choice: options?.tool_choice }),
-      }, this.timeoutMs);
-    }
-
-    this.observeQuota(res, apiKey, modelId);
+    this.observeQuota(res, apiKey, modelId, options);
     if (!res.ok) {
       throw await this.apiError(res);
     }

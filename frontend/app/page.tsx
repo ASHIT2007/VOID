@@ -8,6 +8,7 @@ import { rememberLoginProfile } from "@/lib/login-profile";
 import Sidebar from "@/components/Sidebar";
 import SettingsPage from "@/components/SettingsPage";
 import { uploadAttachment } from "@/lib/attachment-upload";
+import VoidAuthLoader from "@/components/VoidAuthLoader";
 import { supabase } from "@/lib/supabase";
 import type { Session } from "@supabase/supabase-js";
 
@@ -308,7 +309,10 @@ export default function Home() {
     conversationCacheRef.current.clear();
     const { data: { session } } = await supabase.auth.getSession();
     if (session?.user) {
-      await supabase.from('conversations').delete().eq('user_id', session.user.id);
+      const { error } = await supabase.from('conversations').delete().eq('user_id', session.user.id);
+      if (error) {
+        throw new Error('Could not delete your recent chats.');
+      }
       setRefreshKey(prev => prev + 1);
       handleNewChat();
     }
@@ -316,10 +320,11 @@ export default function Home() {
 
   if (isAuthenticated === null) {
     return (
-      <div className="flex h-screen items-center justify-center bg-[#252525] text-white">
-        <div className="animate-pulse flex flex-col items-center">
-          {authenticationError ? <><p className="text-gray-400 font-medium">{authenticationError}</p><button className="mt-4 border border-neutral-500 rounded-lg px-4 py-2" onClick={() => window.location.reload()}>Reload</button></> : <><div className="w-12 h-12 rounded-full border-4 border-gray-600 border-t-transparent animate-spin mb-4"></div><p className="text-gray-400 font-medium">Authenticating...</p></>}
-        </div>
+      <div className="flex h-screen items-center justify-center bg-[#1E1E1E] text-white">
+        <VoidAuthLoader
+          error={authenticationError}
+          onRetry={() => window.location.reload()}
+        />
       </div>
     );
   }
@@ -334,6 +339,7 @@ export default function Home() {
         onNewChat={handleNewChat} 
         onSelectConversation={handleSelectConversation}
         onDeleteConversation={handleDeleteConversation}
+        onDeleteAllConversations={handleClearAllChats}
         activeConversationId={conversationId}
         isCollapsed={isSidebarCollapsed} 
         toggleCollapse={() => setIsSidebarCollapsed(!isSidebarCollapsed)} 

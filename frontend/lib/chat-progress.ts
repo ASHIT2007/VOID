@@ -110,15 +110,19 @@ function taskAction(log: Partial<ProgressLog>): string {
 }
 
 function modelBrand(name: string): string | undefined {
-  if (/\b(?:openai|gpt(?:[-\s]|$)|o[134](?:[-\s]|$))/i.test(name)) return 'openai';
+  if (/\b(?:openai|gpt(?![a-z])|o[134](?![a-z0-9]))/i.test(name)) return 'openai';
   if (/\b(?:anthropic|claude)/i.test(name)) return 'anthropic';
-  if (/\b(?:google|gemini)/i.test(name)) return 'google';
-  if (/\bqwen/i.test(name)) return 'qwen';
+  if (/\b(?:google|gemini|gemma)/i.test(name)) return 'google';
+  if (/\b(?:qwen|qwq)/i.test(name)) return 'qwen';
   if (/\bdeepseek/i.test(name)) return 'deepseek';
   if (/\b(?:meta|llama)/i.test(name)) return 'meta';
-  if (/\b(?:mistral|mixtral)/i.test(name)) return 'mistral';
-  if (/\bgroq/i.test(name)) return 'groq';
+  if (/\b(?:mistral|mixtral|magistral|codestral)/i.test(name)) return 'mistral';
   if (/\b(?:nvidia|nemotron)/i.test(name)) return 'nvidia';
+  if (/\bgroq/i.test(name)) return 'groq';
+  if (/\bopenrouter/i.test(name)) return 'openrouter';
+  if (/\bcerebras/i.test(name)) return 'cerebras';
+  if (/\bsambanova/i.test(name)) return 'sambanova';
+  if (/\bcloudflare/i.test(name)) return 'cloudflare';
   return undefined;
 }
 

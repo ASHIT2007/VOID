@@ -13,6 +13,7 @@
   "dependencies": {
     "@deepgram/sdk": "^5.4.0",
     "@google/genai": "^2.8.0",
+    "@modelcontextprotocol/sdk": "^1.32.2",
     "@tavily/core": "^0.7.5",
     "@void/shared": "*",
     "better-sqlite3": "^12.10.0",

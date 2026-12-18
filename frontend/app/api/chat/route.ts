@@ -68,11 +68,16 @@ type AgentStreamEvent = {
   findingCount?: number;
   sourceCount?: number;
   placement?: 'lead' | 'inline';
-  requested?: 'auto' | 'low' | 'medium' | 'high';
-  effective?: 'low' | 'medium' | 'high';
+  requested?: 'auto' | 'low' | 'medium' | 'high' | 'max';
+  effective?: 'low' | 'medium' | 'high' | 'max';
   agentCount?: number;
   searchMode?: string;
   simple?: boolean;
+  phase?: string;
+  round?: number;
+  mode?: string;
+  waves?: unknown;
+  nodes?: unknown;
 };
 
 // Legacy API preferences remain compatible; the text UI uses Auto. These
@@ -172,12 +177,12 @@ export async function POST(req: NextRequest) {
           .map((item: { role: string; content?: unknown }) => ({ role: item.role, content: String(item.content || '').slice(0, 2800) }))).slice(0, 22000);
         // Resolve depth and team size together in the backend. Never turn legacy toggles
         // into forced searches or let model selection override the conversation slider.
-        const reasoningEffort = ["auto", "low", "medium", "high"].includes(requestedReasoningEffort)
+        const reasoningEffort = ["auto", "low", "medium", "high", "max"].includes(requestedReasoningEffort)
           ? requestedReasoningEffort : "auto";
         // High-effort web work is the UI's deep-research path. Preserve an
         // explicit mode while also making the existing effort control actually
         // reach the backend orchestrator instead of silently running normal.
-        const agentMode = mode === 'deep_research' || (reasoningEffort === 'high' && isWebSearch !== false)
+        const agentMode = mode === 'deep_research' || ((reasoningEffort === 'high' || reasoningEffort === 'max') && isWebSearch !== false)
           ? 'deep_research' : 'normal';
 
         const isVisibleModel = !model || Object.prototype.hasOwnProperty.call(VISIBLE_TEXT_MODELS, model);
@@ -236,7 +241,15 @@ export async function POST(req: NextRequest) {
         });
 
         if (!agentRes.ok) {
-          throw new Error(`Failed to connect to the Express backend at ${backendUrl("")}. Is it running?`);
+          const errText = await agentRes.text().catch(() => '');
+          console.error(`[chat] Express backend returned HTTP ${agentRes.status}:`, errText.slice(0, 500));
+          if (agentRes.status === 429) {
+            throw new Error('rate limit: This account or conversation is busy. Please wait a moment.');
+          }
+          if (agentRes.status >= 500) {
+            throw new Error(`Express backend error (${agentRes.status}) at ${backendUrl("")}.`);
+          }
+          throw new Error(`Express backend rejected the chat request (${agentRes.status}).`);
         }
 
         if (!agentRes.body) {
@@ -299,17 +312,21 @@ export async function POST(req: NextRequest) {
               if (data.type === 'text_delta') {
                 publishAnswer(rawAnswer + (data.content || ''));
               }
+              else if (data.type === 'thinking_delta') {
+                if (data.content) sendEvent({ type: 'thinking_delta', content: data.content });
+              }
               else if (data.type === 'response_reset') {
                 accumulatedText = "";
                 rawAnswer = '';
                 writingStarted = false;
                 sendEvent({ type: 'reset' });
+                sendEvent({ type: 'thinking_reset' });
               }
               else if (data.type === 'effort') {
                 sendEvent(data);
                 sendEvent({
                   type: 'searchIntent',
-                  webSearchIntent: data.searchMode === 'off' ? 'Disabled for attachment analysis' : data.searchMode === 'advanced' ? 'Advanced when needed' : 'Adaptive',
+                  webSearchIntent: data.searchMode === 'off' ? 'Disabled for attachment analysis' : data.searchMode === 'minimal' ? 'Minimal when required' : data.searchMode === 'advanced' ? 'Advanced multi-angle search' : 'Balanced adaptive',
                   webImageIntent: isVoice ? 'Disabled for voice' : data.searchMode === 'off' ? 'Disabled for attachment analysis' : 'When relevant',
                 });
               }
@@ -418,6 +435,17 @@ export async function POST(req: NextRequest) {
                   confidence: data.confidence,
                   findingCount: data.findingCount,
                   sourceCount: data.sourceCount,
+                });
+              }
+              else if (data.type === 'swarm_update') {
+                sendEvent({
+                  type: 'swarm_update',
+                  phase: data.phase,
+                  round: data.round,
+                  mode: data.mode,
+                  summary: data.summary,
+                  waves: data.waves,
+                  nodes: data.nodes,
                 });
               }
               else if (data.type === 'media_status') {

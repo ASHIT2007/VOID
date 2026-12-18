@@ -85,4 +85,25 @@ describe('configured orchestration execution', () => {
     expect(events).toContainEqual(expect.objectContaining({ type: 'error', message: 'Primary model unavailable. No routing models are configured.' }));
     expect(events.some(event => event.type === 'done')).toBe(false);
   });
+
+  it('runs a single direct turn with all MCP, connector, and builtin tools intact when executionMode is single', async () => {
+    vi.mocked(runAgentLoop).mockImplementation(async options => {
+      options.onEvent({ type: 'text_delta', content: 'Direct single-LLM answer using GitHub and MCP.' });
+      options.onEvent({ type: 'done', fullText: 'Direct single-LLM answer using GitHub and MCP.' });
+    });
+    const tools = ['web_search', 'github_read_file', 'notion_search', 'mcp__docs_search', 'file_read'];
+    const events: AgentEvent[] = [];
+    await withByokContext(
+      { ...context, execution: { ...config, executionMode: 'single' } },
+      () => runAdaptiveOrchestration({
+        message: 'Summarize my GitHub repo using MCP and connectors.',
+        mode: 'normal',
+        allowedTools: tools,
+        onEvent: event => events.push(event),
+      }),
+    );
+    expect(runAgentLoop).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(runAgentLoop).mock.calls[0][0].allowedTools).toEqual(tools);
+    expect(events.some(event => event.type === 'swarm_update')).toBe(false);
+  });
 });

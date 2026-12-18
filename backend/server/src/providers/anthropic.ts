@@ -1,5 +1,9 @@
 import type { ChatMessage, ChatCompletionChunk, ChatCompletionResponse, ChatToolCall } from '@void/shared/types.js';
 import { BaseProvider, type CompletionOptions } from './base.js';
+
+export type AnthropicCompletionOptions = Omit<CompletionOptions, 'reasoning_effort'> & {
+  reasoning_effort?: 'low' | 'medium' | 'high' | 'max';
+};
 import { contentToString } from '../lib/content.js';
 import { safePublicFetch } from '@void/shared/safe-fetch.mjs';
 
@@ -21,7 +25,39 @@ async function imageBlock(block: unknown): Promise<unknown> {
   return { type: 'image', source: { type: 'base64', media_type: mediaType, data: Buffer.from(await response.arrayBuffer()).toString('base64') } };
 }
 
-async function payload(messages: ChatMessage[], model: string, options?: CompletionOptions, stream = false) {
+function thinkingConfigForModel(model: string, options?: AnthropicCompletionOptions): {
+  thinking?: { type: 'enabled'; budget_tokens: number };
+  max_tokens: number;
+  temperature?: number;
+} {
+  const supportsThinking = /claude-(?:3[.-]7|(?:sonnet|opus|haiku)-4|4)/i.test(model);
+  if (supportsThinking && options?.reasoning_effort === 'max') {
+    const budgetTokens = 16000;
+    const desiredVisible = Math.max(options?.max_tokens ?? 8192, 8192);
+    return {
+      thinking: { type: 'enabled', budget_tokens: budgetTokens },
+      max_tokens: Math.max(options?.max_tokens ?? 0, budgetTokens + desiredVisible, 24576),
+    };
+  }
+  if (supportsThinking && options?.reasoning_effort === 'high') {
+    return {
+      thinking: { type: 'enabled', budget_tokens: 8192 },
+      max_tokens: Math.max(options?.max_tokens ?? 8192, 14336),
+    };
+  }
+  if (supportsThinking && options?.reasoning_effort === 'medium') {
+    return {
+      thinking: { type: 'enabled', budget_tokens: 2048 },
+      max_tokens: Math.max(options?.max_tokens ?? 4096, 5120),
+    };
+  }
+  return {
+    max_tokens: options?.max_tokens ?? (options?.reasoning_effort === 'max' ? 8192 : 4096),
+    temperature: options?.temperature,
+  };
+}
+
+async function payload(messages: ChatMessage[], model: string, options?: AnthropicCompletionOptions, stream = false) {
   const system = messages.filter(message => message.role === 'system').map(message => contentToString(message.content)).join('\n');
   const turns: Array<{ role: 'user' | 'assistant'; content: unknown }> = [];
   for (const message of messages) {
@@ -46,8 +82,10 @@ async function payload(messages: ChatMessage[], model: string, options?: Complet
       } else turns.push({ role: message.role === 'assistant' ? 'assistant' : 'user', content: contentToString(message.content) });
     }
   }
-  return { model, system: system || undefined, messages: turns, max_tokens: options?.max_tokens ?? 4096,
-    temperature: options?.temperature, stream,
+  const { thinking, max_tokens, temperature } = thinkingConfigForModel(model, options);
+  return { model, system: system || undefined, messages: turns, max_tokens,
+    ...(thinking ? { thinking } : {}),
+    temperature, stream,
     tools: options?.tools?.map(tool => ({ name: tool.function.name, description: tool.function.description,
       input_schema: tool.function.parameters ?? { type: 'object', properties: {} } })),
     tool_choice: options?.tool_choice === 'none' ? { type: 'none' } : options?.tool_choice === 'required' ? { type: 'any' } : undefined };
@@ -69,23 +107,29 @@ export class AnthropicProvider extends BaseProvider {
     return res.ok;
   }
 
-  async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string, options?: CompletionOptions): Promise<ChatCompletionResponse> {
+  async chatCompletion(apiKey: string, messages: ChatMessage[], modelId: string, options?: AnthropicCompletionOptions): Promise<ChatCompletionResponse> {
     const res = await this.fetchWithTimeout(`${API}/messages`, { method: 'POST', headers: headers(apiKey),
       body: JSON.stringify(await payload(messages, modelId, options)), signal: options?.signal }, 120000);
     if (!res.ok) throw providerError(res.status);
-    const data = await res.json() as { id: string; content: Array<{ type: string; text?: string; id?: string; name?: string; input?: unknown }>;
+    const data = await res.json() as { id: string; content: Array<{ type: string; text?: string; thinking?: string; id?: string; name?: string; input?: unknown }>;
       stop_reason?: string; usage?: { input_tokens?: number; output_tokens?: number } };
     const toolCalls: ChatToolCall[] = data.content.filter(block => block.type === 'tool_use').map(block => ({
       id: block.id || crypto.randomUUID(), type: 'function', function: { name: block.name || '', arguments: JSON.stringify(block.input ?? {}) },
     }));
+    const reasoning = data.content.filter(block => block.type === 'thinking').map(block => block.thinking || '').join('');
     const input = data.usage?.input_tokens ?? 0, output = data.usage?.output_tokens ?? 0;
+    const message: ChatMessage & { reasoning_content?: string } = {
+      role: 'assistant',
+      content: data.content.filter(block => block.type === 'text').map(block => block.text || '').join(''),
+      ...(reasoning ? { reasoning_content: reasoning } : {}),
+      ...(toolCalls.length ? { tool_calls: toolCalls } : {}),
+    };
     return { id: data.id, object: 'chat.completion', created: Date.now() / 1000 | 0, model: modelId,
-      choices: [{ index: 0, message: { role: 'assistant', content: data.content.filter(block => block.type === 'text').map(block => block.text || '').join(''),
-        ...(toolCalls.length ? { tool_calls: toolCalls } : {}) }, finish_reason: toolCalls.length ? 'tool_calls' : data.stop_reason === 'max_tokens' ? 'length' : 'stop' }],
+      choices: [{ index: 0, message, finish_reason: toolCalls.length ? 'tool_calls' : data.stop_reason === 'max_tokens' ? 'length' : 'stop' }],
       usage: { prompt_tokens: input, completion_tokens: output, total_tokens: input + output }, _routed_via: { platform: this.platform, model: modelId } };
   }
 
-  async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string, options?: CompletionOptions): AsyncGenerator<ChatCompletionChunk> {
+  async *streamChatCompletion(apiKey: string, messages: ChatMessage[], modelId: string, options?: AnthropicCompletionOptions): AsyncGenerator<ChatCompletionChunk> {
     const res = await this.fetchWithTimeout(`${API}/messages`, { method: 'POST', headers: headers(apiKey),
       body: JSON.stringify(await payload(messages, modelId, options, true)), signal: options?.signal }, 120000);
     if (!res.ok) throw providerError(res.status);
@@ -95,7 +139,7 @@ export class AnthropicProvider extends BaseProvider {
     const id = crypto.randomUUID();
     let buffer = '';
     let inputTokens: number | undefined;
-    const chunk = (delta: ChatCompletionChunk['choices'][number]['delta'], finish_reason: string | null = null): ChatCompletionChunk => ({
+    const chunk = (delta: ChatCompletionChunk['choices'][number]['delta'] & { reasoning_content?: string }, finish_reason: string | null = null): ChatCompletionChunk => ({
       id, object: 'chat.completion.chunk', created: Date.now() / 1000 | 0, model: modelId,
       choices: [{ index: 0, delta, finish_reason }],
     });
@@ -108,7 +152,7 @@ export class AnthropicProvider extends BaseProvider {
         for (const record of records) {
           const line = record.split(/\r?\n/).find(part => part.startsWith('data: '));
           if (!line) continue;
-          let event: { type?: string; index?: number; message?: { usage?: { input_tokens?: number } }; usage?: { output_tokens?: number }; content_block?: { type?: string; id?: string; name?: string }; delta?: { type?: string; text?: string; partial_json?: string; stop_reason?: string } };
+          let event: { type?: string; index?: number; message?: { usage?: { input_tokens?: number } }; usage?: { output_tokens?: number }; content_block?: { type?: string; id?: string; name?: string }; delta?: { type?: string; text?: string; thinking?: string; partial_json?: string; stop_reason?: string } };
           try { event = JSON.parse(line.slice(6)); } catch { continue; }
           if (event.type === 'error') throw new Error('Anthropic stream failed');
           if (event.type === 'message_start') inputTokens = event.message?.usage?.input_tokens;
@@ -118,6 +162,8 @@ export class AnthropicProvider extends BaseProvider {
           if (event.type === 'content_block_start' && event.content_block?.type === 'tool_use') {
             yield chunk({ tool_calls: [{ id: event.content_block.id || crypto.randomUUID(), type: 'function',
               function: { name: event.content_block.name || '', arguments: '' }, index: event.index ?? 0 } as ChatToolCall] });
+          } else if (event.type === 'content_block_delta' && event.delta?.type === 'thinking_delta' && event.delta.thinking) {
+            yield chunk({ reasoning_content: event.delta.thinking });
           } else if (event.type === 'content_block_delta' && event.delta?.type === 'text_delta' && event.delta.text) {
             yield chunk({ content: event.delta.text });
           } else if (event.type === 'content_block_delta' && event.delta?.type === 'input_json_delta' && event.delta.partial_json) {

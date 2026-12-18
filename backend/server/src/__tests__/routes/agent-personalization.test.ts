@@ -24,4 +24,15 @@ describe('personalization at the internal agent boundary', () => {
   it('rejects oversized instruction context before executing the agent', async () => {
     const response = await post({ personalizationInstructions: 'x'.repeat(40001) }); expect(response.status).toBe(400); expect(state.run).not.toHaveBeenCalled();
   });
+  it('accepts reasoningEffort="max" and rejects unsupported reasoningEffort values', async () => {
+    const maxResponse = await post({ reasoningEffort: 'max' });
+    await maxResponse.text();
+    expect(maxResponse.status).toBe(200);
+    expect(state.run.mock.calls[0][0].reasoningEffort).toBe('max');
+
+    state.run.mockClear();
+    const invalidResponse = await post({ reasoningEffort: 'ultra' });
+    expect(invalidResponse.status).toBe(400);
+    expect(state.run).not.toHaveBeenCalled();
+  });
 });

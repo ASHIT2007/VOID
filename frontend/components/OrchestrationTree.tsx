@@ -3,13 +3,22 @@
 import { useRef, useState, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { ArrowDown, ArrowUp, GripVertical, Loader2, MessageSquare, Plus, RefreshCw, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Brain, Code2, FolderOpen, Globe, GripVertical, Loader2, MessageSquare, Plug, Plus, RefreshCw, Server, X } from 'lucide-react';
 import { suggestedRoleModel, type ExecutionConfig, type ExecutionRole } from '@void/shared/execution-config.mjs';
+import { TOOL_GROUPS, type ToolGroup } from '@void/shared/integrations.mjs';
 import type { Connection, Model } from './ProviderSettings';
 import ProviderLogo from './ProviderLogo';
 import VoidSelect from './ui/VoidSelect';
 
 const roles: Record<ExecutionRole['kind'], string> = { researcher: 'Researcher', analyst: 'Analyst', fact_checker: 'Fact checker', answer_writer: 'Answer writer', custom: 'Custom role' };
+const groupIcons: Record<ToolGroup, typeof Globe> = {
+  web: Globe,
+  code: Code2,
+  files: FolderOpen,
+  memory: Brain,
+  mcp: Server,
+  connectors: Plug,
+};
 const descriptions: Record<ExecutionRole['kind'], string> = { researcher: 'Gather context and evidence', analyst: 'Connect findings and reason', fact_checker: 'Verify claims and assumptions', answer_writer: 'Compose the final response', custom: 'Define your own specialist' };
 const field = 'w-full rounded-xl border border-white/10 bg-white/[.03] px-3 py-2.5 text-xs text-white outline-none focus-visible:border-white/40';
 const iconButton = 'flex size-8 items-center justify-center rounded-lg text-neutral-500 transition-colors hover:bg-white/10 hover:text-white focus-visible:outline-2 focus-visible:outline-white disabled:opacity-25';
@@ -108,7 +117,7 @@ export default function OrchestrationTree({ config, models, providers, onChange,
       transition={transition}
       className="orchestration-node group text-center outline-none disabled:cursor-default">
       <motion.span key={entry.modelId} initial={reduced ? false : { opacity: 0 }} animate={{ opacity: 1 }} className={`orchestration-provider-icon ${dragging || armed ? 'orchestration-drop-ready' : ''}`}>
-        <span className="orchestration-logo">{provider ? <ProviderLogo providerId={provider.provider_id} name={provider.display_name} baseUrl={provider.base_url} size={entry.id === 'primary' ? 36 : 27} /> : <Plus size={entry.id === 'primary' ? 26 : 20} className="text-neutral-500" />}</span>
+        <span className="orchestration-logo">{provider ? <ProviderLogo providerId={provider.provider_id} modelId={model?.model_id} name={model?.display_name || provider.display_name} connectionName={provider.display_name} baseUrl={provider.base_url} size={entry.id === 'primary' ? 36 : 27} /> : <Plus size={entry.id === 'primary' ? 26 : 20} className="text-neutral-500" />}</span>
         {(model?.runtime_checking || model?.runtime_status === 'checking') && <span className="orchestration-health-check"><Loader2 size={12} aria-label="Checking availability" className="animate-spin motion-reduce:animate-none" /></span>}
       </motion.span>
       <span className="orchestration-node-label">
@@ -158,11 +167,39 @@ export default function OrchestrationTree({ config, models, providers, onChange,
       <div className="mb-3 flex items-center justify-between gap-3"><h4 className="text-xs font-medium">{selected.name}</h4>{selectedRole && <div className="flex items-center gap-1"><button type="button" onClick={() => setShowInstructions(!showInstructions)} className={iconButton} aria-label="Edit instructions" aria-expanded={showInstructions} title="Instructions"><MessageSquare size={14} /></button>{selectedRole.kind !== 'answer_writer' && <><button type="button" onClick={() => move(-1)} disabled={disabled || stages[0]?.id === selected.id} className={iconButton} aria-label={`Move ${selected.name} earlier`} title="Move earlier"><ArrowUp size={14} /></button><button type="button" onClick={() => move(1)} disabled={disabled || stages.at(-1)?.id === selected.id} className={iconButton} aria-label={`Move ${selected.name} later`} title="Move later"><ArrowDown size={14} /></button></>}<button type="button" onClick={() => { onChange({ roles: config.roles.filter(role => role.id !== selected.id) }); setSelectedId('primary'); }} disabled={disabled} className={iconButton} aria-label={`Remove ${selected.name}`} title="Remove role"><X size={14} /></button></div>}</div>
       <div className="grid min-w-0 gap-3 sm:grid-cols-2">
         <label className="space-y-2 text-[11px] text-neutral-400"><span>Provider</span><VoidSelect aria-label={`Provider for ${selected.name}`} value={selectedProvider?.id ?? ''} onChange={event => assignProvider(selected.id, event.target.value)} disabled={disabled} className="text-white" options={[{ value: '', label: 'Choose a provider', disabled: true }, ...connected.map(provider => ({ value: provider.id, label: provider.display_name, icon: <ProviderLogo providerId={provider.provider_id} name={provider.display_name} baseUrl={provider.base_url} size={16} /> }))]} /></label>
-        <label className="space-y-2 text-[11px] text-neutral-400"><span>Model</span><VoidSelect aria-label={`Model for ${selected.name}`} value={selected.modelId ?? ''} onChange={event => assign(selected.id, event.target.value)} disabled={disabled} className="text-white" options={[{ value: '', label: 'Choose a model', disabled: true }, ...(selected.modelId && !selectedModel ? [{ value: selected.modelId, label: 'Model unavailable', disabled: true }] : []), ...models.filter(model => !selectedProvider || model.connection_id === selectedProvider.id).map(model => ({ value: model.id, label: model.display_name }))]} /></label>
+        <label className="space-y-2 text-[11px] text-neutral-400"><span>Model</span><VoidSelect aria-label={`Model for ${selected.name}`} value={selected.modelId ?? ''} onChange={event => assign(selected.id, event.target.value)} disabled={disabled} className="text-white" options={[{ value: '', label: 'Choose a model', disabled: true }, ...(selected.modelId && !selectedModel ? [{ value: selected.modelId, label: 'Model unavailable', disabled: true }] : []), ...models.filter(model => !selectedProvider || model.connection_id === selectedProvider.id).map(model => { const modelProvider = selectedProvider ?? providers.find(provider => provider.id === model.connection_id); return { value: model.id, label: model.display_name, icon: modelProvider ? <ProviderLogo providerId={modelProvider.provider_id} modelId={model.model_id} name={model.display_name || modelProvider.display_name} connectionName={modelProvider.display_name} baseUrl={modelProvider.base_url} size={16} /> : undefined }; })]} /></label>
       </div>
       {selectedRole && <div className="mt-3 space-y-3"><label className="block space-y-2 text-[11px] text-neutral-400"><span>Role</span><VoidSelect value={selectedRole.kind} aria-label={`Role for ${selected.name}`} className="text-white" disabled={disabled} onChange={event => { const kind = event.target.value as ExecutionRole['kind']; updateRole(selected.id, { kind, name: roles[kind] }); }} options={Object.entries(roles).filter(([kind]) => kind !== 'answer_writer' || !writer || writer.id === selected.id).map(([value, label]) => ({ value, label, description: descriptions[value as ExecutionRole['kind']] }))} /></label>
         {selectedRole.kind === 'custom' && <label className="block space-y-2 text-[11px] text-neutral-400"><span>Role name</span><input aria-label="Custom role name" maxLength={60} value={selectedRole.name} onChange={event => updateRole(selected.id, { name: event.target.value })} className={field} /></label>}
         {(showInstructions || selectedRole.kind === 'custom') && <label className="block space-y-2 text-[11px] text-neutral-400"><span>Instructions {selectedRole.kind === 'custom' ? '*' : ''}</span><textarea rows={2} maxLength={600} value={selectedRole.instruction} aria-label={`Instructions for ${selected.name}`} onChange={event => updateRole(selected.id, { instruction: event.target.value })} placeholder="Instructions…" className={`${field} resize-y`} /></label>}
+      </div>}
+      {selectedRole && <div className="mt-3 space-y-1.5 text-[11px] text-neutral-400">
+        <span>Tools</span>
+        <div className="flex flex-wrap gap-1.5">
+          {TOOL_GROUPS.map((group: ToolGroup) => {
+            const current = selectedRole.toolGroups;
+            const active = current
+              ? current.includes(group)
+              : (selectedRole.kind === 'answer_writer' ? ['files', 'memory'].includes(group) : group !== 'memory');
+            const GroupIcon = groupIcons[group];
+            return (
+              <button
+                key={group}
+                type="button"
+                disabled={disabled}
+                onClick={() => {
+                  const base = current ?? TOOL_GROUPS.filter(g => selectedRole.kind === 'answer_writer' ? ['files', 'memory'].includes(g) : g !== 'memory');
+                  const next = base.includes(group) ? base.filter(g => g !== group) : [...base, group];
+                  updateRole(selected.id, { toolGroups: next.length ? next : undefined });
+                }}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider transition-colors ${active ? 'border-white/30 bg-white/15 text-white' : 'border-white/10 bg-white/[.02] text-neutral-500 hover:text-neutral-300'}`}
+              >
+                <GroupIcon size={11} />
+                {group}
+              </button>
+            );
+          })}
+        </div>
       </div>}
       {announcement.startsWith('Remove') && <p role="alert" className="mt-3 text-[11px] text-neutral-400">{announcement}</p>}
     </motion.div>

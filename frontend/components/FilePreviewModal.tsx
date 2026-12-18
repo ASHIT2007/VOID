@@ -7,7 +7,6 @@ import {
   FileCode, 
   ChevronLeft, 
   ChevronRight, 
-  Loader2, 
   Download,
   Globe,
   LayoutGrid,
@@ -16,6 +15,7 @@ import {
 import { motion, AnimatePresence } from "framer-motion";
 import * as xlsx from "xlsx";
 import { uploadAttachment } from "@/lib/attachment-upload";
+import Skeleton from "./ui/Skeleton";
 import { PresentationData } from "@/types/presentation";
 import { ReportData } from "@/types/report";
 import VisualDesignStudio from "./VisualDesignStudio";
@@ -407,12 +407,72 @@ export default function FilePreviewModal({ attachment, onClose }: FilePreviewMod
 
           {/* Content Body */}
           <div className="flex-1 overflow-hidden bg-[#0D0D0E] relative flex">
-            {loading && (
-              <div className="absolute inset-0 flex flex-col items-center justify-center text-gray-400 bg-[#121214]/90 z-30">
-                <Loader2 size={36} className="animate-spin mb-4 text-gray-300" />
-                <p className="text-sm font-medium">Loading presentation preview...</p>
+            {loading ? (
+              <div role="status" aria-label="Loading preview" aria-busy="true" className="flex h-full w-full overflow-hidden">
+                <span className="sr-only">Loading file preview…</span>
+                {isPpt ? (
+                  <>
+                    <div className="hidden w-56 shrink-0 flex-col gap-2.5 border-r border-[#242428] bg-[#161618] p-3 sm:flex">
+                      <Skeleton tone="dark" className="h-3 w-28 rounded" />
+                      {[0, 1, 2, 3].map(id => (
+                        <div key={id} className="space-y-2 rounded-xl border border-[#2A2A2E] bg-[#1D1D20] p-2.5">
+                          <Skeleton tone="dark" className="h-3 w-12 rounded" />
+                          <Skeleton tone="dark" className="h-3 w-full rounded" />
+                          <Skeleton tone="dark" className="h-3 w-3/4 rounded" />
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex flex-1 flex-col gap-4 p-4 sm:p-6">
+                      <Skeleton tone="dark" className="h-11 w-full rounded-xl" />
+                      <div className="mx-auto flex w-full max-w-4xl flex-1 flex-col justify-between rounded-2xl border border-[#27272A] bg-[#18181B] p-6 sm:p-10">
+                        <div className="space-y-5">
+                          <Skeleton tone="dark" className="h-7 w-2/3 rounded" />
+                          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <Skeleton tone="dark" className="h-40 rounded-xl" />
+                            <Skeleton tone="dark" className="h-40 rounded-xl" />
+                          </div>
+                          <div className="space-y-3 pt-2">
+                            <Skeleton tone="dark" className="h-3.5 w-full rounded" />
+                            <Skeleton tone="dark" className="h-3.5 w-5/6 rounded" />
+                            <Skeleton tone="dark" className="h-3.5 w-4/6 rounded" />
+                          </div>
+                        </div>
+                        <Skeleton tone="dark" className="h-3 w-40 rounded" />
+                      </div>
+                    </div>
+                  </>
+                ) : isExcel ? (
+                  <div className="w-full p-4 sm:p-6">
+                    <div className="overflow-hidden rounded-xl border border-[#27272A] bg-[#18181B]">
+                      <div className="grid grid-cols-4 gap-3 border-b border-[#27272A] p-3">
+                        {[0, 1, 2, 3].map(col => <Skeleton key={col} tone="dark" className="h-4 rounded" />)}
+                      </div>
+                      {[0, 1, 2, 3, 4, 5].map(row => (
+                        <div key={row} className="grid grid-cols-4 gap-3 border-b border-[#222226] p-3 last:border-0">
+                          {[0, 1, 2, 3].map(col => <Skeleton key={col} tone="dark" className="h-3.5 rounded" />)}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : isImage ? (
+                  <div className="flex h-full w-full items-center justify-center p-6">
+                    <Skeleton tone="dark" className="aspect-square w-full max-w-md rounded-2xl" />
+                  </div>
+                ) : (
+                  <div className="w-full overflow-hidden p-6">
+                    <div className="mx-auto w-full max-w-3xl space-y-4 rounded-2xl border border-[#27272A] bg-[#18181B] p-8 sm:p-12">
+                      <Skeleton tone="dark" className="h-6 w-1/2 rounded" />
+                      <div className="space-y-3 pt-2">
+                        {[0, 1, 2, 3, 4, 5, 6].map(id => (
+                          <Skeleton key={id} tone="dark" className={`h-3.5 rounded ${id % 3 === 2 ? "w-4/5" : "w-full"}`} />
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
-            )}
+            ) : (
+              <>
 
             {/* 1. Official Microsoft Office Presentation Web Viewer (100% ORIGINAL LOOK) */}
             {isPpt && viewerEngine === "officelive" && officeLiveUrl && (
@@ -607,6 +667,8 @@ export default function FilePreviewModal({ attachment, onClose }: FilePreviewMod
                   <pre className="whitespace-pre-wrap">{textContent}</pre>
                 </div>
               </div>
+            )}
+              </>
             )}
           </div>
           

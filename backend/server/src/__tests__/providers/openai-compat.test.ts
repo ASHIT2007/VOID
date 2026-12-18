@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { OpenAICompatProvider } from '../../providers/openai-compat.js';
+import { OpenAICompatProvider, reasoningParamsForModel } from '../../providers/openai-compat.js';
 
 describe('OpenAICompatProvider', () => {
   let provider: OpenAICompatProvider;
@@ -71,8 +71,10 @@ describe('OpenAICompatProvider', () => {
     });
     await provider.chatCompletion('key', [], 'openai/gpt-oss-20b', { reasoning_effort: 'low', max_tokens: 768 });
     await provider.chatCompletion('key', [], 'another-model', { reasoning_effort: 'low' });
+    await provider.chatCompletion('key', [], 'openai/gpt-oss-120b', { reasoning_effort: 'max' });
     expect(bodies[0]).toMatchObject({ reasoning_effort: 'low', max_tokens: 768 });
     expect(bodies[1]).not.toHaveProperty('reasoning_effort');
+    expect(bodies[2]).toMatchObject({ reasoning_effort: 'high', max_tokens: 16384 });
   });
 
   it('should call API with correct URL and headers', async () => {
@@ -344,4 +346,202 @@ describe('OpenAICompatProvider - platform instances', () => {
       expect(result._routed_via?.platform).toBe(p.platform);
     });
   }
+
+  it('maps reasoning parameters cleanly per platform and model', () => {
+    expect(reasoningParamsForModel('openai', 'o3-mini', 'high')).toEqual({ reasoning_effort: 'high' });
+    expect(reasoningParamsForModel('openai', 'o3-mini', 'max')).toEqual({ reasoning_effort: 'high' });
+    expect(reasoningParamsForModel('openai', 'gpt-5', 'medium')).toEqual({ reasoning_effort: 'medium' });
+    expect(reasoningParamsForModel('openai', 'gpt-5', 'max')).toEqual({ reasoning_effort: 'high' });
+    expect(reasoningParamsForModel('openai', 'gpt-4o', 'high')).toEqual({});
+    expect(reasoningParamsForModel('groq', 'openai/gpt-oss-120b', 'medium')).toEqual({ reasoning_effort: 'medium' });
+    expect(reasoningParamsForModel('groq', 'openai/gpt-oss-120b', 'max')).toEqual({ reasoning_effort: 'high' });
+    expect(reasoningParamsForModel('groq', 'qwen/qwen3-32b', 'low')).toEqual({ reasoning_effort: 'none' });
+    expect(reasoningParamsForModel('groq', 'qwen/qwen3-32b', 'high')).toEqual({ reasoning_effort: 'default' });
+    expect(reasoningParamsForModel('groq', 'qwen/qwen3-32b', 'max')).toEqual({ reasoning_effort: 'default' });
+    expect(reasoningParamsForModel('groq', 'another-model', 'high')).toEqual({});
+    expect(reasoningParamsForModel('openrouter', 'anthropic/claude-sonnet-4', 'high')).toEqual({ reasoning: { effort: 'high' } });
+    expect(reasoningParamsForModel('openrouter', 'anthropic/claude-sonnet-4', 'max')).toEqual({ reasoning: { effort: 'high' } });
+    expect(reasoningParamsForModel('openrouter', 'google/gemini-2.5-pro', 'medium')).toEqual({ reasoning: { effort: 'medium' } });
+    expect(reasoningParamsForModel('openrouter', 'deepseek/deepseek-r1', 'low')).toEqual({ reasoning: { effort: 'low' } });
+    expect(reasoningParamsForModel('openrouter', 'meta-llama/llama-3.3-70b', 'high')).toEqual({});
+    expect(reasoningParamsForModel('deepseek', 'deepseek-reasoner', 'high')).toEqual({});
+    expect(reasoningParamsForModel('openai', 'gpt-5', undefined)).toEqual({});
+  });
+
+  it('strips reasoning_effort or reasoning and retries once on HTTP 400', async () => {
+    const openrouter = new OpenAICompatProvider({
+      platform: 'openrouter',
+      name: 'OpenRouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+    });
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ error: { message: 'Unsupported param reasoning' } }), { status: 400 });
+      })
+      .mockImplementationOnce(async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ choices: [{ message: { role: 'assistant', content: 'Recovered ok' }, finish_reason: 'stop' }] }), { status: 200 });
+      });
+
+    try {
+      const res = await openrouter.chatCompletion('key', [{ role: 'user', content: 'Hi' }], 'anthropic/claude-sonnet-4', { reasoning_effort: 'high' });
+      expect(res.choices[0].message.content).toBe('Recovered ok');
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(bodies[0]).toHaveProperty('reasoning', { effort: 'high' });
+      expect(bodies[1]).not.toHaveProperty('reasoning');
+      expect(bodies[1]).not.toHaveProperty('reasoning_effort');
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('strips reasoning_effort and retries once on HTTP 400 during streaming', async () => {
+    const openai = new OpenAICompatProvider({
+      platform: 'openai',
+      name: 'OpenAI',
+      baseUrl: 'https://api.openai.com/v1',
+    });
+    const bodies: Array<Record<string, unknown>> = [];
+    const sse = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const enc = new TextEncoder();
+        controller.enqueue(enc.encode('data: {"choices":[{"index":0,"delta":{"content":"Stream ok"},"finish_reason":"stop"}]}\n\n'));
+        controller.enqueue(enc.encode('data: [DONE]\n\n'));
+        controller.close();
+      },
+    });
+    const fetchMock = vi.spyOn(globalThis, 'fetch')
+      .mockImplementationOnce(async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return new Response(JSON.stringify({ error: { message: 'Unsupported reasoning_effort' } }), { status: 400 });
+      })
+      .mockImplementationOnce(async (_url, init) => {
+        bodies.push(JSON.parse(String(init?.body)));
+        return new Response(sse, { status: 200 });
+      });
+
+    try {
+      const chunks = [];
+      for await (const chunk of openai.streamChatCompletion('key', [{ role: 'user', content: 'Hi' }], 'gpt-5', { reasoning_effort: 'medium' })) {
+        chunks.push(chunk);
+      }
+      expect(chunks.map(c => c.choices[0].delta.content).join('')).toBe('Stream ok');
+      expect(bodies[0]).toHaveProperty('reasoning_effort', 'medium');
+      expect(bodies[1]).not.toHaveProperty('reasoning_effort');
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('classifies tool_use_failed 400 without credential/body leakage or wasted reasoning retry', async () => {
+    const groq = new OpenAICompatProvider({
+      platform: 'groq',
+      name: 'Groq',
+      baseUrl: 'https://api.groq.com/openai/v1',
+    });
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValue(
+      new Response(JSON.stringify({
+        error: {
+          code: 'tool_use_failed',
+          type: 'invalid_request_error',
+          message: "Failed to call a function for org-secret-id using key gsk_secret123456. See 'failed_generation' for more details.",
+          failed_generation: '<function=web_search>private-leak-payload</function>',
+        },
+      }), { status: 400 }),
+    );
+
+    try {
+      const error = await groq.chatCompletion(
+        'gsk_secret123456',
+        [{ role: 'user', content: 'Search' }],
+        'openai/gpt-oss-120b',
+        { reasoning_effort: 'medium' },
+      ).catch(failure => failure as Error & { status?: number });
+
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(error).toMatchObject({
+        message: 'Groq API error 400 (tool call rejected by model)',
+        status: 400,
+      });
+      expect(String(error)).not.toContain('org-secret-id');
+      expect(String(error)).not.toContain('gsk_secret123456');
+      expect(String(error)).not.toContain('private-leak-payload');
+      expect(String(error)).not.toContain('Failed to call a function');
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
+
+  it('classifies tools unsupported, retired model, and context overflow 400s safely', async () => {
+    const groq = new OpenAICompatProvider({
+      platform: 'groq',
+      name: 'Groq',
+      baseUrl: 'https://api.groq.com/openai/v1',
+    });
+    const cases = [
+      {
+        payload: { error: { type: 'invalid_request_error', message: 'tool_choice is not supported for org_private_99' } },
+        expected: 'Groq API error 400 (tools unsupported)',
+        forbidden: ['org_private_99', 'tool_choice is not supported'],
+      },
+      {
+        payload: { error: { code: 'model_not_found', message: 'The model `legacy-llama` has been decommissioned for acct-xyz' } },
+        expected: 'Groq API error 400 (model does not exist)',
+        forbidden: ['acct-xyz', 'legacy-llama'],
+      },
+      {
+        payload: { error: { code: 'context_length_exceeded', message: 'Maximum context length is 8192 tokens for secret-tenant' } },
+        expected: 'Groq API error 400 (context length exceeded)',
+        forbidden: ['secret-tenant', '8192'],
+      },
+    ];
+
+    for (const testCase of cases) {
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+        new Response(JSON.stringify(testCase.payload), { status: 400 }),
+      );
+      try {
+        const error = await groq.chatCompletion('secret-key', [{ role: 'user', content: 'Hi' }], 'model')
+          .catch(failure => failure as Error);
+        expect(error.message).toBe(testCase.expected);
+        for (const leaked of [...testCase.forbidden, 'secret-key']) {
+          expect(String(error)).not.toContain(leaked);
+        }
+      } finally {
+        fetchMock.mockRestore();
+      }
+    }
+  });
+
+  it('omits stream_options on OpenRouter/custom and classifies streaming 400 safely', async () => {
+    const openrouter = new OpenAICompatProvider({
+      platform: 'openrouter',
+      name: 'OpenRouter',
+      baseUrl: 'https://openrouter.ai/api/v1',
+    });
+    let capturedBody: Record<string, unknown> | null = null;
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementationOnce(async (_url, init) => {
+      capturedBody = JSON.parse(String(init?.body));
+      return new Response(JSON.stringify({
+        error: { message: 'This endpoint does not support tools for account-secret-id' },
+      }), { status: 400 });
+    });
+
+    try {
+      const consume = async () => {
+        for await (const _chunk of openrouter.streamChatCompletion('or-secret-key', [{ role: 'user', content: 'Hi' }], 'nvidia/nemotron-3-super-120b-a12b:free')) {
+          // no-op
+        }
+      };
+      const error = await consume().catch(failure => failure as Error);
+      expect(capturedBody).not.toHaveProperty('stream_options');
+      expect(error.message).toBe('OpenRouter API error 400 (tools unsupported)');
+      expect(String(error)).not.toContain('account-secret-id');
+      expect(String(error)).not.toContain('or-secret-key');
+    } finally {
+      fetchMock.mockRestore();
+    }
+  });
 });

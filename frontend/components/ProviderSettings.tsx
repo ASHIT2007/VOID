@@ -4,7 +4,7 @@ import VoidSelect from './ui/VoidSelect';
 import VoidMenu from './ui/VoidMenu';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { Brain, ChevronDown, Ellipsis, Plus, RefreshCw, SlidersHorizontal, Sparkles, Star, X, Zap } from 'lucide-react';
+import { Activity, AudioLines, Brain, ChevronDown, Ellipsis, Image as ImageIcon, KeyRound, MessageSquare, Network, Plus, RefreshCw, SlidersHorizontal, Sparkles, Star, Unplug, Wand2, Wrench, X, Zap } from 'lucide-react';
 import { supabase } from '@/lib/supabase';
 import ProviderLogo from './ProviderLogo';
 import ExecutionSettings from './ExecutionSettings';
@@ -91,6 +91,14 @@ const choices = [
   ['cartesia', 'Cartesia'],
   ['custom', 'Custom API'],
 ] as const;
+
+const featureIcons: Record<TaskCapability, typeof MessageSquare> = {
+  chat: MessageSquare,
+  tools: Wrench,
+  image: ImageIcon,
+  imageEditing: Wand2,
+  voice: AudioLines,
+};
 
 const features: Array<[string, keyof Capability, TaskCapability]> = [
   ['Chat', 'text', 'chat'],
@@ -368,12 +376,13 @@ export default function ProviderSettings({ view = 'providers', onConnect }: { vi
     }} /> : !loadError && <ProviderSettingsSkeleton view={view} />}</div>
     <div hidden={view !== 'providers'} className="mx-auto max-w-2xl space-y-5 pb-8 text-neutral-100">
       {/* ── Top Header & Mode Switcher ────────────────────────────────────── */}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
+      <div className="flex flex-wrap items-center justify-between gap-3 pr-10">
+        <div className="flex items-center gap-2.5">
+          <Network size={18} className="text-neutral-400" />
           <h3 className="text-lg font-semibold tracking-tight text-white">AI Providers</h3>
-          <p className="text-xs text-neutral-400">
-            {snapshot.providers.filter(p => p.enabled).length} active · {active.length} models ready
-          </p>
+          <span className="rounded-full border border-white/10 bg-white/[.04] px-2 py-0.5 text-[10px] font-medium text-neutral-400">
+            {snapshot.providers.filter(p => p.enabled).length} · {active.length} models
+          </span>
         </div>
 
         {/* Minimal Monocolor Segmented Control */}
@@ -524,28 +533,28 @@ export default function ProviderSettings({ view = 'providers', onConnect }: { vi
                       <VoidMenu open={isMenuOpen} anchorRef={menuAnchor} onClose={() => setMenu(null)} id={`provider-${connection.id}-menu`} label={`${connection.display_name} actions`} theme="dark">
                               <button type="button" role="menuitem" tabIndex={-1}
                                 onClick={() => { setMenu(null); perform(connection.id, 'test'); }}
-                                className="void-menu-option w-full rounded-lg px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
+                                className="void-menu-option flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
                               >
-                                Test Connection
+                                <Activity size={13} className="opacity-70" /> Test
                               </button>
                               <button type="button" role="menuitem" tabIndex={-1}
                                 onClick={() => { setMenu(null); perform(connection.id, 'refresh'); }}
-                                className="void-menu-option w-full rounded-lg px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
+                                className="void-menu-option flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
                               >
-                                Refresh Models
+                                <RefreshCw size={13} className="opacity-70" /> Refresh
                               </button>
                               <button type="button" role="menuitem" tabIndex={-1}
                                 onClick={() => { setMenu(null); setReplacing(connection.id); }}
-                                className="void-menu-option w-full rounded-lg px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
+                                className="void-menu-option flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs text-neutral-300 hover:bg-white/10 hover:text-white transition-colors"
                               >
-                                Update Key
+                                <KeyRound size={13} className="opacity-70" /> Update Key
                               </button>
                               <div className="my-1 border-t border-white/[0.06]" />
                               <button type="button" role="menuitem" tabIndex={-1}
                                 onClick={() => { setMenu(null); remove(connection); }}
-                                className="void-menu-option w-full rounded-lg px-3 py-1.5 text-left text-xs text-neutral-400 hover:bg-white/10 transition-colors"
+                                className="void-menu-option flex w-full items-center gap-2 rounded-lg px-3 py-1.5 text-left text-xs text-neutral-400 hover:bg-white/10 transition-colors"
                               >
-                                Disconnect
+                                <Unplug size={13} className="opacity-70" /> Disconnect
                               </button>
                       </VoidMenu>
                     </div>
@@ -563,20 +572,22 @@ export default function ProviderSettings({ view = 'providers', onConnect }: { vi
                       className="overflow-hidden border-t border-white/[0.04] bg-[#0c0c0c]/80 px-4 py-3"
                     >
                       {/* Capability Toggles */}
-                      <div className="mb-3 flex flex-wrap gap-2">
+                      <div className="mb-3 flex flex-wrap gap-1.5">
                         {features.filter(([, field, capability]) => models.some(model => model.capabilities[field]) || capability === 'voice' && ['elevenlabs', 'deepgram', 'cartesia'].includes(connection.provider_id)).map(([label, , capability]) => {
                           const isEnabled = connection.capability_usage?.[capability] !== false;
+                          const CapIcon = featureIcons[capability];
                           return (
                             <button
                               key={label}
                               type="button"
                               onClick={() => perform(connection.id, 'capability', { capability, enabled: !isEnabled })}
-                              className={`rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
                                 isEnabled
                                   ? 'border-white/20 bg-white/10 text-white'
                                   : 'border-white/[0.06] text-neutral-500 hover:text-neutral-300'
                               }`}
                             >
+                              <CapIcon size={11} />
                               {label}
                             </button>
                           );
@@ -718,11 +729,12 @@ export default function ProviderSettings({ view = 'providers', onConnect }: { vi
                   value={providerId}
                   onChange={e => setProviderId(e.target.value)}
                   className="rounded-xl border border-white/[0.08] bg-[#161616] px-3 py-2 text-xs text-white outline-none focus:border-white/30"
-                >
-                  {choices.map(([id, label]) => (
-                    <option key={id} value={id}>{label}</option>
-                  ))}
-                </VoidSelect>
+                  options={choices.map(([id, label]) => ({
+                    value: id,
+                    label,
+                    icon: <ProviderLogo providerId={id} name={label} size={15} />,
+                  }))}
+                />
 
                 <input
                   type="password"
@@ -762,8 +774,8 @@ export default function ProviderSettings({ view = 'providers', onConnect }: { vi
                 )}
               </div>
               {providerId === 'custom' && (
-                <p className="text-[11px] text-neutral-400">
-                  Tip: Base URL must be the root or /v1 path (omit <code>/chat/completions</code>).
+                <p className="text-[11px] text-neutral-500">
+                  Root or /v1 base URL (without <code>/chat/completions</code>).
                 </p>
               )}
 

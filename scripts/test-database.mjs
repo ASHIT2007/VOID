@@ -23,7 +23,7 @@ try {
   // Re-running must not drop data or duplicate policies/triggers.
   const migration = await readFile(new URL('../backend/supabase/migrations/20260923000000_application_schema_and_rls.sql', import.meta.url), 'utf8');
   await db.exec(migration);
-  for (const name of ['20260924000000_byok.sql', '20260924010000_provider_orchestration.sql', '20260928000000_voice_agent.sql', '20261002000000_search_byok.sql']) {
+  for (const name of ['20260924000000_byok.sql', '20260924010000_provider_orchestration.sql', '20260928000000_voice_agent.sql', '20261002000000_search_byok.sql', '20261202000000_mcp_and_connectors.sql', '20261211000000_expand_connectors.sql']) {
     await db.exec(await readFile(new URL(`../backend/supabase/migrations/${name}`, import.meta.url), 'utf8'));
   }
   const a = '11111111-1111-4111-8111-111111111111', b = '22222222-2222-4222-8222-222222222222';
@@ -49,9 +49,22 @@ try {
   assert.equal((await db.query('SELECT config FROM public.voice_preferences WHERE user_id=$1', [a])).rows[0].config.brainModelId, model);
   await db.query("INSERT INTO public.routing_events(user_id,model_id,provider_id) VALUES ($1,$2,'openai')", [a, model]);
   await db.query("INSERT INTO public.model_usage(user_id,model_id,provider_id) VALUES ($1,$2,'openai')", [a, model]);
+  const mcpId = (await db.query(`INSERT INTO public.mcp_servers
+    (user_id,name,transport,endpoint_url,encrypted_headers,headers_iv,headers_auth_tag,cached_tools,enabled_tools)
+    VALUES ($1,'Docs MCP','streamable_http','https://mcp.example.com/sse','cipher','iv','tag','[]'::jsonb,'[]'::jsonb) RETURNING id`, [a])).rows[0].id;
+  assert.ok(mcpId);
+  const connectorSql = `INSERT INTO public.service_connectors
+    (user_id,connector_id,auth_kind,account_label,encrypted_token,token_iv,token_auth_tag,masked_token)
+    VALUES ($1,'github','token','@octocat','ciphertext','iv','tag','ghp••••1234') RETURNING id`;
+  await db.query(connectorSql, [a]);
+  await assert.rejects(db.query(connectorSql, [a]), /unique constraint/);
+  await db.query(connectorSql, [b]);
+  await db.query(`INSERT INTO public.service_connectors
+    (user_id,connector_id,auth_kind,account_label,encrypted_token,token_iv,token_auth_tag,masked_token)
+    VALUES ($1,'google_workspace','token','user@example.com','ciphertext','iv','tag','ya29••••1234')`, [a]);
   for (const role of ['anon', 'authenticated']) {
     await db.exec(`SET ROLE ${role}`);
-    for (const table of ['provider_connections', 'provider_models', 'routing_preferences', 'routing_events', 'model_usage', 'voice_preferences', 'search_connections']) {
+    for (const table of ['provider_connections', 'provider_models', 'routing_preferences', 'routing_events', 'model_usage', 'voice_preferences', 'search_connections', 'mcp_servers', 'service_connectors']) {
       await assert.rejects(db.query(`SELECT * FROM public.${table}`), /permission denied/, `${role} must not read ${table}`);
       await assert.rejects(db.query(`DELETE FROM public.${table}`), /permission denied/, `${role} must not mutate ${table}`);
     }

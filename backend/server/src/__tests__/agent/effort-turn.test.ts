@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { AgentEvent } from '../../agent/agent-loop.js';
+import { DeadlineError } from '../../agent/deadline.js';
 const mocks = vi.hoisted(() => ({ adaptive: vi.fn(), loop: vi.fn(), media: vi.fn() }));
 vi.mock('../../agent/agent-loop.js', () => ({ runAgentLoop: mocks.loop }));
 vi.mock('../../agent/multi-agent-orchestrator.js', () => ({ runAdaptiveOrchestration: mocks.adaptive }));
@@ -119,5 +120,86 @@ describe('answer recovery ownership', () => {
     const spoken = buildEmergencyEvidenceAnswer(evidence, true);
     expect(spoken).toContain('Here is what I could verify.');
     expect(spoken).not.toMatch(/https?:|\[[0-9]+\]|[*#_`]/);
+  });
+
+  it('passes effort to answerDepthInstruction and uses minimal/standard/advanced search modes', async () => {
+    const captured: Array<{ effort?: string; searchMode?: string; maxIterations?: number; maxOutputTokens?: number; maxProviderAttempts?: number; workerTimeoutMs?: number; finalizeAfterSearch?: boolean; systemContext?: string }> = [];
+    mocks.adaptive.mockImplementation(async options => {
+      captured.push({
+        effort: options.reasoningEffort,
+        searchMode: options.searchMode,
+        maxIterations: options.maxIterations,
+        maxOutputTokens: options.maxOutputTokens,
+        maxProviderAttempts: options.maxProviderAttempts,
+        workerTimeoutMs: options.workerTimeoutMs,
+        finalizeAfterSearch: options.finalizeAfterSearch,
+        systemContext: options.systemContext,
+      });
+      options.onEvent({ type: 'text_delta', content: 'Done.' });
+      options.onEvent({ type: 'done', fullText: 'Done.' });
+    });
+
+    const events: AgentEvent[] = [];
+    for (const reasoningEffort of ['low', 'medium', 'high', 'max'] as const) {
+      await runEffortTurn({ message: 'who is naruto', mode: 'normal', reasoningEffort, onEvent: e => events.push(e) });
+    }
+
+    expect(captured[0]).toMatchObject({ effort: 'low', searchMode: 'minimal', maxIterations: 2, maxOutputTokens: 1200 });
+    expect(captured[0].systemContext).toContain('50-120 words');
+    expect(captured[0].systemContext).not.toContain('180-350 words');
+
+    expect(captured[1]).toMatchObject({ effort: 'medium', searchMode: 'standard', maxIterations: 3, maxOutputTokens: 3600 });
+    expect(captured[1].systemContext).toContain('180-350 words');
+
+    expect(captured[2]).toMatchObject({ effort: 'high', searchMode: 'advanced', maxIterations: 5, maxOutputTokens: 8000 });
+    expect(captured[2].systemContext).toContain('DEEP ANALYTICAL');
+
+    expect(captured[3]).toMatchObject({
+      effort: 'max',
+      searchMode: 'advanced',
+      maxIterations: 7,
+      maxOutputTokens: 16_000,
+      maxProviderAttempts: 16,
+      workerTimeoutMs: 55_000,
+      finalizeAfterSearch: false,
+    });
+    expect(captured[3].systemContext).toContain('EXHAUSTIVE FIRST-PRINCIPLES');
+
+    expect(events.filter(e => e.type === 'effort').map(e => (e as Extract<AgentEvent, { type: 'effort' }>).searchMode)).toEqual(['minimal', 'standard', 'advanced', 'advanced']);
+  });
+
+  it('steps down high/max effort on deadline timeout and preserves effort on non-deadline recovery', async () => {
+    mocks.adaptive.mockRejectedValueOnce(new DeadlineError());
+    mocks.loop.mockImplementationOnce(async options => {
+      expect(options.reasoningEffort).toBe('medium');
+      expect(options.maxOutputTokens).toBeGreaterThanOrEqual(3600);
+      options.onEvent({ type: 'done', fullText: 'Recovered after deadline.' });
+    });
+    await runEffortTurn({ message: 'Compare distributed consensus tradeoffs', mode: 'normal', reasoningEffort: 'high', onEvent: () => {} });
+
+    mocks.adaptive.mockImplementationOnce(async options => options.onEvent({ type: 'error', message: '429 rate limit' }));
+    mocks.loop.mockImplementationOnce(async options => {
+      expect(options.reasoningEffort).toBe('high');
+      expect(options.maxOutputTokens).toBeGreaterThanOrEqual(6000);
+      options.onEvent({ type: 'done', fullText: 'Recovered with high effort preserved.' });
+    });
+    await runEffortTurn({ message: 'Compare distributed consensus tradeoffs', mode: 'normal', reasoningEffort: 'high', onEvent: () => {} });
+
+    mocks.adaptive.mockRejectedValueOnce(new DeadlineError());
+    mocks.loop.mockImplementationOnce(async options => {
+      expect(options.reasoningEffort).toBe('high');
+      expect(options.maxOutputTokens).toBeGreaterThanOrEqual(6000);
+      options.onEvent({ type: 'done', fullText: 'Max recovered at high after deadline.' });
+    });
+    await runEffortTurn({ message: 'Compare distributed consensus tradeoffs', mode: 'normal', reasoningEffort: 'max', onEvent: () => {} });
+
+    mocks.adaptive.mockImplementationOnce(async options => options.onEvent({ type: 'error', message: '429 rate limit' }));
+    mocks.loop.mockImplementationOnce(async options => {
+      expect(options.reasoningEffort).toBe('max');
+      expect(options.maxOutputTokens).toBeGreaterThanOrEqual(10_000);
+      options.onEvent({ type: 'done', fullText: 'Recovered with max effort preserved.' });
+    });
+    await runEffortTurn({ message: 'Compare distributed consensus tradeoffs', mode: 'normal', reasoningEffort: 'max', onEvent: () => {} });
+    expect(mocks.loop).toHaveBeenCalledTimes(4);
   });
 });

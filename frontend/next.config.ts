@@ -16,7 +16,7 @@ export default function nextConfig(phase: string): NextConfig {
       return config;
     },
     poweredByHeader: false,
-    experimental: { proxyClientMaxBodySize: '26mb' },
+    experimental: { proxyClientMaxBodySize: '26mb', agentUpgrade: 'security' },
     async headers() {
       return [{ source: '/sandbox-runtime/:path*', headers: [{ key: 'Access-Control-Allow-Origin', value: '*' }, { key: 'Cross-Origin-Resource-Policy', value: 'cross-origin' }] }, { source: '/:path*', headers: [
         { key: 'X-Content-Type-Options', value: 'nosniff' },

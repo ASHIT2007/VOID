@@ -10,6 +10,7 @@ import { useTheme } from "./ThemeProvider";
 import ChatHistoryOverlay from './ChatHistoryOverlay';
 import ConversationActions from './ConversationActions';
 import VoidWordmark from './VoidWordmark';
+import Skeleton from './ui/Skeleton';
 import { openWorkspace } from '@/lib/workspace/device-store';
 
 type Conversation = {
@@ -35,6 +36,7 @@ interface SidebarProps {
   onNewChat: () => void;
   onSelectConversation: (id: string) => void;
   onDeleteConversation: (id: string) => void;
+  onDeleteAllConversations?: () => Promise<void> | void;
   activeConversationId: string | null;
   isCollapsed: boolean;
   toggleCollapse: () => void;
@@ -53,6 +55,7 @@ export default function Sidebar({
   onNewChat, 
   onSelectConversation, 
   onDeleteConversation,
+  onDeleteAllConversations,
   activeConversationId,
   isCollapsed, 
   toggleCollapse, 
@@ -176,7 +179,7 @@ export default function Sidebar({
 
   return (
     <>
-      <ChatHistoryOverlay open={historyOpen} onClose={() => setHistoryOpen(false)} conversations={conversations} folders={folders} pinnedIds={pinnedIds} loading={isLoading} activeId={activeConversationId} onSelect={onSelectConversation} onPin={togglePin} onMove={moveConversationToFolder} onDelete={onDeleteConversation} error={historyError} />
+      <ChatHistoryOverlay open={historyOpen} onClose={() => setHistoryOpen(false)} conversations={conversations} folders={folders} pinnedIds={pinnedIds} loading={isLoading} activeId={activeConversationId} onSelect={onSelectConversation} onPin={togglePin} onMove={moveConversationToFolder} onDelete={onDeleteConversation} onDeleteAll={onDeleteAllConversations} error={historyError} />
       {/* Mobile Drawer Backdrop Overlay */}
       {!isCollapsed && (
         <div 
@@ -401,7 +404,11 @@ export default function Sidebar({
                       </form>
                     </div>
                   )}
-                  {folders.map(folder => (
+                  {isLoading ? (
+                    <div role="status" aria-label="Loading folders" className="space-y-2 py-1">
+                      {[0, 1, 2].map(id => <Skeleton key={id} className="h-7 w-full rounded-lg" />)}
+                    </div>
+                  ) : folders.map(folder => (
                     <div key={folder.id} className="mb-2">
                       <div className="group flex items-center justify-between w-full">
                         <button onClick={() => toggleFolder(folder.id)} className="flex-1 flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300 font-medium py-1 text-left">
@@ -434,7 +441,11 @@ export default function Sidebar({
 
               {activeTab === "code" && (
                 <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="px-2 mb-4 space-y-2">
-                  {snippets.length === 0 ? <div className="text-xs text-gray-400 italic">No snippets saved.</div> : snippets.map(snippet => (
+                  {isLoading ? (
+                    <div role="status" aria-label="Loading code snippets" className="space-y-2 py-1">
+                      {[0, 1, 2].map(id => <Skeleton key={id} className="h-14 w-full rounded-lg" />)}
+                    </div>
+                  ) : snippets.length === 0 ? <div className="text-xs text-gray-400 italic">No snippets saved.</div> : snippets.map(snippet => (
                     <div 
                       key={snippet.id} 
                       className="w-full bg-white dark:bg-[#2A2A2A] border border-gray-200 dark:border-[#3A3A3A] rounded-lg p-2 flex flex-col hover:border-gray-500 dark:hover:border-gray-500 transition-colors text-left overflow-hidden relative group"

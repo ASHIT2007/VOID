@@ -7,6 +7,7 @@ import { safeCustomRequest } from './safe-request';
 import { ADMIN_EMAIL } from '@/lib/plans';
 import { readExecutionConfig } from './execution-settings';
 import type { ExecutionConfig } from '@void/shared/execution-config.mjs';
+import { CONNECTOR_IDS, type ServiceConnectorId } from '@void/shared/integrations.mjs';
 
 export type ProviderId = 'openai' | 'anthropic' | 'google' | 'groq' | 'mistral' | 'openrouter' | 'elevenlabs' | 'deepgram' | 'cartesia' | 'custom';
 export type TaskCapability = 'chat' | 'tools' | 'image' | 'imageEditing' | 'voice';
@@ -108,7 +109,7 @@ export function safeBaseUrl(raw: string): string {
   return url.toString().replace(/\/$/, '');
 }
 
-export const NON_CHAT_MODEL_PATTERN = /(?:^|[\/_-])(?:embed|embedding|rerank|moderation|guard|nemoguard|safety|whisper|tts|stt|asr|transcri|canary|calibration|ising|detector|deplot|parse|reward|evaluator|classifier|clip|ocr)(?:[\/_-]|$)|(?:bge|e5|gte)-/i;
+export const NON_CHAT_MODEL_PATTERN = /(?:^|[\/_-])(?:embed|embedding|rerank|moderation|guard|nemoguard|safety|whisper|tts|orpheus|playai|kokoro|stt|asr|transcri|canary|calibration|ising|detector|deplot|parse|reward|evaluator|classifier|clip|ocr)(?:[\/_-]|$)|(?:bge|e5|gte)-/i;
 
 export function capabilitiesFor(provider: ProviderId, modelId: string, metadata?: Record<string, unknown>): ModelCapabilities {
   const id = modelId.toLowerCase();
@@ -124,9 +125,13 @@ export function capabilitiesFor(provider: ProviderId, modelId: string, metadata?
   const tools = text && (provider === 'openai' && /(?:^|\/)gpt-|^o[134]/.test(id)
     || provider === 'anthropic' && /claude/.test(id)
     || provider === 'google' && /gemini/.test(id)
-    || provider === 'groq' && /llama|qwen|gpt-oss|compound/.test(id)
+    || provider === 'groq' && /llama|qwen|gpt-oss|compound|kimi|deepseek/i.test(id)
     || provider === 'mistral' && /mistral|magistral|codestral|devstral|ministral/.test(id)
-    || provider === 'openrouter' && Array.isArray(metadata?.supported_parameters) && metadata.supported_parameters.includes('tools')
+    || provider === 'openrouter' && (
+      Array.isArray(metadata?.supported_parameters)
+        ? metadata.supported_parameters.includes('tools')
+        : /gpt-|(?:^|[\/-])o[134](?:-|:|$)|claude-|gemini-|qwen|llama-3\.[13]|mistral|nemotron|deepseek/i.test(id)
+    )
     || provider === 'custom' && (metadata?.toolCalling === true || /kimi|moonshot|qwen|llama|deepseek/.test(id)));
   return { text, vision: Boolean(vision), reasoning: text && /(?:reason|thinking|^o[134]|sonnet|opus|pro|magistral|kimi|deepseek-r1)/.test(id),
     toolCalling: Boolean(tools), structuredOutput: text && (provider === 'openai' || provider === 'google' || provider === 'anthropic'
@@ -224,6 +229,60 @@ export function apiError(error: unknown): string {
 
 export type SearchCredential = { id: string; providerId: 'tavily' | 'brave'; encryptedKey: string; iv: string; authTag: string; priority: number };
 
+export type IntegrationsContext = {
+  mcpServers: Array<{
+    id: string;
+    name: string;
+    endpointUrl: string;
+    transport: 'streamable_http' | 'sse';
+    encryptedHeaders: string | null;
+    headersIv: string | null;
+    headersAuthTag: string | null;
+    discoveredTools: unknown[];
+    enabledTools: string[];
+  }>;
+  connectors: Array<{
+    id: string;
+    connectorId: ServiceConnectorId;
+    encryptedToken: string;
+    iv: string;
+    authTag: string;
+    enabledActions: string[];
+  }>;
+};
+
+export async function loadIntegrationsCredentials(userId: string, db = serviceDb()): Promise<IntegrationsContext | undefined> {
+  if (!db || typeof db.from !== 'function') return undefined;
+  const [mcpResult, connResult] = await Promise.all([
+    db.from('mcp_servers')
+      .select('id,name,endpoint_url,transport,encrypted_headers,headers_iv,headers_auth_tag,cached_tools,enabled_tools,enabled,status')
+      .eq('user_id', userId).eq('enabled', true).eq('status', 'connected'),
+    db.from('service_connectors')
+      .select('id,connector_id,encrypted_token,token_iv,token_auth_tag,enabled_actions,enabled,status')
+      .eq('user_id', userId).eq('enabled', true).eq('status', 'connected'),
+  ]);
+  const mcpServers = (!mcpResult?.error ? mcpResult?.data || [] : []).map(row => ({
+    id: String(row.id),
+    name: String(row.name),
+    endpointUrl: String(row.endpoint_url),
+    transport: (row.transport === 'sse' ? 'sse' : 'streamable_http') as 'streamable_http' | 'sse',
+    encryptedHeaders: row.encrypted_headers ?? null,
+    headersIv: row.headers_iv ?? null,
+    headersAuthTag: row.headers_auth_tag ?? null,
+    discoveredTools: Array.isArray(row.cached_tools) ? row.cached_tools : [],
+    enabledTools: Array.isArray(row.enabled_tools) ? row.enabled_tools : [],
+  })).filter(server => server.enabledTools.length > 0 && server.discoveredTools.length > 0);
+  const connectors = (!connResult?.error ? connResult?.data || [] : []).map(row => ({
+    id: String(row.id),
+    connectorId: String(row.connector_id) as ServiceConnectorId,
+    encryptedToken: String(row.encrypted_token),
+    iv: String(row.token_iv),
+    authTag: String(row.token_auth_tag),
+    enabledActions: Array.isArray(row.enabled_actions) ? row.enabled_actions : [],
+  })).filter(conn => conn.enabledActions.length > 0 && (CONNECTOR_IDS as readonly string[]).includes(conn.connectorId));
+  return mcpServers.length > 0 || connectors.length > 0 ? { mcpServers, connectors } : undefined;
+}
+
 export async function loadSearchCredentials(userId: string): Promise<SearchCredential[]> {
   const { data, error } = await serviceDb().from('search_connections')
     .select('id,provider_id,encrypted_api_key,key_iv,key_auth_tag,priority').eq('user_id', userId).eq('enabled', true)
@@ -235,7 +294,7 @@ export async function loadSearchCredentials(userId: string): Promise<SearchCrede
     iv: item.key_iv, authTag: item.key_auth_tag, priority: item.priority }));
 }
 
-export async function loadByokContext(userId: string, options: { includeManaged?: boolean } = {}): Promise<{ userId: string; mode: RoutingMode; manualModelId?: string; preferredModelId?: string; fallbackEnabled: boolean; execution?: ExecutionConfig; searchCredentials: SearchCredential[]; models: Array<Record<string, unknown>> }> {
+export async function loadByokContext(userId: string, options: { includeManaged?: boolean } = {}): Promise<{ userId: string; mode: RoutingMode; manualModelId?: string; preferredModelId?: string; fallbackEnabled: boolean; execution?: ExecutionConfig; searchCredentials: SearchCredential[]; integrations?: IntegrationsContext; models: Array<Record<string, unknown>> }> {
   const db = serviceDb();
   const connectionResult = await db.from('provider_connections')
     .select('id,provider_id,encrypted_api_key,key_iv,key_auth_tag,base_url,enabled,capability_usage')
@@ -272,7 +331,10 @@ export async function loadByokContext(userId: string, options: { includeManaged?
       modelId: model.model_id, displayName: model.display_name, baseUrl: connection.base_url,
       encryptedKey: connection.encrypted_api_key, iv: connection.key_iv, authTag: connection.key_auth_tag,
       toolsEnabled: connection.capability_usage?.tools !== false,
-      capabilities: { ...model.capabilities, toolCalling: model.capabilities?.toolCalling && connection.capability_usage?.tools !== false },
+      capabilities: {
+        ...model.capabilities,
+        toolCalling: Boolean(model.capabilities?.toolCalling && connection.capability_usage?.tools !== false),
+      },
       contextWindow: model.context_window, enabled: model.enabled, priority: model.priority }] : [];
   });
   const managed: Array<Record<string, unknown>> = [];
@@ -292,10 +354,12 @@ export async function loadByokContext(userId: string, options: { includeManaged?
   }
   const eligible = userModels.filter(model => model.capabilities.text && model.capabilities.streaming).sort((a, b) => (b.priority || 0) - (a.priority || 0) || a.id.localeCompare(b.id));
   const execution = eligible.length ? await readExecutionConfig(userId, eligible.map(model => model.id), preferences?.preferred_model_id) : undefined;
+  const integrations = await loadIntegrationsCredentials(userId, db);
   return { userId, mode: (preferences?.default_mode || 'AUTO') as RoutingMode,
     manualModelId: execution?.primaryModelId || preferences?.preferred_model_id || undefined,
     preferredModelId: execution?.primaryModelId || preferences?.preferred_model_id || undefined,
     fallbackEnabled: execution ? execution.fallbackModelIds.length > 0 : preferences?.fallback_enabled !== false,
     ...(execution ? { execution } : {}),
+    ...(integrations ? { integrations } : {}),
     searchCredentials: await loadSearchCredentials(userId), models: [...userModels, ...managed] };
 }

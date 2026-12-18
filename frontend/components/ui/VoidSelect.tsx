@@ -151,7 +151,7 @@ export default function VoidSelect({ options, leading, placeholder = 'Choose an 
       {items.map(item => <option key={item.value} value={item.value} disabled={item.disabled}>{textOf(item.label)}</option>)}
     </select>
     {portalHost && createPortal(<AnimatePresence>{expanded && <motion.div ref={menu} id={menuId} role="listbox" aria-label={props['aria-label'] || 'Options'} aria-labelledby={props['aria-labelledby']}
-      initial={reduced ? false : { opacity: 0, scale: .985 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, pointerEvents: 'none' }} transition={{ duration: reduced ? 0 : .12 }}
+      initial={reduced ? false : { opacity: 0, scale: .99 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, pointerEvents: 'none' }} transition={{ duration: reduced ? 0 : .09 }}
       style={position} className="void-menu void-select-menu fixed z-[10000] overflow-y-auto p-1.5" onKeyDown={keyboard}>
       {items.map((item, index) => <Fragment key={item.value}>
         {item.group && item.group !== items[index - 1]?.group && <div role="presentation" className="px-3 pb-1 pt-2 text-[10px] font-medium uppercase tracking-wider opacity-55">{item.group}</div>}

@@ -6,10 +6,10 @@ import type { ProgressLog } from '../lib/chat-progress';
 import { presentationDelivery, requestedFileTools } from '@void/shared/file-intent.mjs';
 import { normalizeImageIntent } from '@void/shared/chat-intent.mjs';
 
-export type ThinkingEffort = "low" | "medium" | "high";
+export type ThinkingEffort = "low" | "medium" | "high" | "max";
 
 export function normalizeChatEffort(value: string | null): ThinkingEffort {
-  return value === "low" || value === "high" ? value : "medium";
+  return value === "low" || value === "high" || value === "max" ? value : "medium";
 }
 
 /**
@@ -410,6 +410,270 @@ export function visibleProgressLogs(logs: ChatProgressLog[] = []): ChatProgressL
 
 export function visibleThinkingText(content: string | null): string | null {
   return content?.split("\n").filter((line) => !internalProgress.test(line)).join("\n").trim() || null;
+}
+
+const THINK_ABBREVIATION_ENDING = /(?:^|[\s(])(?:e\.g|i\.e|vs|etc|dr|mr|mrs|ms|prof|sr|jr|st|fig|eq|no|approx|u\.s|u\.k|[A-Z])\.$/i;
+
+const THINK_NOISE_PATTERN = new RegExp(
+  [
+    String.raw`^(?:so,?\s+|okay,?\s+|wait,?\s+|hmm,?\s+|well,?\s+)?(?:the\s+)?user(?:'s)?\s+(?:asks?|is\s+asking|(?:just\s+|simply\s+)?says?|said|wrote|mentions?|requests?|requested|wants?)\b(?:\s*:|\s+["'\u201C\u2018]|\s+for\b|\s+about\b|\s+if\b|\s+how\b|\s+what\b|\s+why\b|\s+when\b|\s+where\b|\s+who\b|\s+to\b)`,
+    String.raw`^(?:the\s+)?(?:user\s+)?(?:prompt|message|query)\s+(?:just\s+)?(?:says?|asks?|is)\s*:`,
+    String.raw`(?:^|\b(?:the|system|developer)\s+)instructions?\s*(?::|(?:say|says|state|states|tell|tells|require|requires|specify|specifies|forbid|forbids|mandate|mandates)\b)`,
+    String.raw`\b(?:however,?\s+)?(?:the\s+|our\s+)?(?:system\s+|execution\s+|search\s+|tool\s+|grounding\s+|citation\s+)?policy\s+(?:says?|states?|requires?|specifies?|forbids?|prohibits?|allows?|dictates?|mandates?)\b`,
+    String.raw`\b(?:according\s+to|per|under|following)\s+(?:the\s+)?(?:execution|search|system|developer|tool|grounding|citation)\s+(?:policy|instructions?|guidelines?|rules?|prompt)\b`,
+    String.raw`\b(?:system|developer|hidden)\s+(?:prompt|instructions?|guidelines?)\b`,
+    String.raw`\b(?:the\s+|available\s+)?tool\s+list\s+(?:includes?|contains?|has|lists?|shows?|does\s+not\s+include|doesn't\s+include|lacks?|omits?)\b`,
+    String.raw`\bavailable\s+tools?\s+(?:are|include|do\s+not\s+include|don't\s+include)\b`,
+    String.raw`\b(?:there(?:'s|\s+is)|we\s+(?:have|see))\s+no\s+(?:generic\s+|available\s+|declared\s+)?(?:web_?search|web_?fetch|search_?tool|tool)\b`,
+    String.raw`\b(?:do\s+not|don't|does\s+not|doesn't)\s+(?:have|see|include)\s+(?:a\s+)?(?:generic\s+)?(?:web_?search|web_?fetch|search_?tool)\b`,
+    String.raw`\b(?:what|which)\s+(?:tools?|functions?)\s+(?:are|is)\s+(?:declared|available|provided|listed|supported|enabled)\b`,
+    String.raw`\b(?:what|which)\s+(?:parameters?|arguments?)\s+(?:it|they|this|that)\s+(?:takes?|accepts?|expects?|requires?)\b`,
+    String.raw`\b(?:let(?:'s| us)|we\s+(?:can|could|should|will|might)|i(?:'ll| should| can| will))\s+(?:attempt|try)\s+to\s+call\b`,
+    String.raw`\b(?:attempt(?:ing)?|try(?:ing)?)\s+to\s+call\s+(?:the\s+)?(?:tool|function|[a-z]+_[a-z_]+)\b`,
+    String.raw`\b(?:maybe|perhaps|possibly)\s+(?:the\s+)?environment\s+expects\b`,
+    String.raw`\bpossibly\s+we\s+(?:need|have|ought)\s+to\s+use\b`,
+    String.raw`\bmcp__\w+\b`,
+    String.raw`\b(?:web_search|web_fetch|conversation_search|code_execution|provider_router|tool_call|tool_result|call_search)\b`,
+  ].join("|"),
+  "i",
+);
+
+const THINK_TRIVIAL_FILLER = /^(?:ok(?:ay)?|yes|no|sure|alright|right|well|hmm+|uh+|um+|wait|actually|so|now|done|checking|thinking|let(?:'s| me) (?:see|check|think|look)|reasoning|plan|steps?)\s*[.!:]*$/i;
+
+const THOUGHT_STOP_WORDS = new Set([
+  "the", "a", "an", "and", "or", "but", "for", "with", "that", "this", "from", "into",
+  "about", "to", "of", "in", "on", "at", "by", "as", "is", "are", "was", "were", "be",
+  "we", "i", "it", "they", "our", "should", "need", "needs", "can", "could", "will",
+]);
+
+const THOUGHT_WEAK_VERBS = new Set(["let", "lets", "check", "checking", "verify", "verifying", "look", "also", "first", "then", "now"]);
+
+function maskProtectedThinkTokens(text: string): { masked: string; tokens: string[] } {
+  const tokens: string[] = [];
+  const stash = (value: string) => {
+    const id = `\uE000T${tokens.length}\uE001`;
+    tokens.push(value);
+    return id;
+  };
+  let masked = text.replace(/(?:https?:\/\/|www\.)[^\s)>\]"']+/gi, (match) => {
+    const core = match.replace(/[.!?:,;]+$/, "");
+    const trailing = match.slice(core.length);
+    return `${stash(core)}${trailing}`;
+  });
+  masked = masked.replace(
+    /\b[\w-]+\.(?:PDF|CSV|JSON|TXT|XML|HTML|HTM|MD|TSX|JSX|TS|JS|PY|SVG|PNG|JPG|JPEG|GIF|WEBP|DOCX|PPTX|XLSX|YML|YAML|CSS|SCSS|SQL)\b/g,
+    (match) => stash(match),
+  );
+  masked = masked.replace(/\b\d{1,2}:\d{2}(?:AM|PM)\b/gi, (match) => stash(match));
+  return { masked, tokens };
+}
+
+function unmaskProtectedThinkTokens(text: string, tokens: string[]): string {
+  return text.replace(/\uE000T(\d+)\uE001/g, (_match, idx) => tokens[Number(idx)] ?? "");
+}
+
+function splitThinkLineIntoSentences(line: string): string[] {
+  const trimmed = line.trim();
+  if (!trimmed) return [];
+  const sentences: string[] = [];
+  let start = 0;
+  let parenDepth = 0;
+
+  for (let i = 0; i < trimmed.length; i++) {
+    const ch = trimmed[i];
+    if (ch === "(") {
+      parenDepth += 1;
+      continue;
+    }
+    if (ch === ")" && parenDepth > 0) {
+      parenDepth -= 1;
+      continue;
+    }
+    if (ch === '"' || ch === "\u201C") {
+      const closeChar = ch === '"' ? '"' : "\u201D";
+      const closeIdx = trimmed.indexOf(closeChar, i + 1);
+      if (closeIdx !== -1 && closeIdx - i <= 180) {
+        const charBeforeClose = trimmed[closeIdx - 1];
+        const nextChar = trimmed[closeIdx + 1] ?? "";
+        i = closeIdx;
+        if (parenDepth === 0 && /[.!?]/.test(charBeforeClose) && (!nextChar || /\s/.test(nextChar))) {
+          const rest = trimmed.slice(closeIdx + 1);
+          if (!rest || /^\s+[A-Z0-9"'\u201C\u2018(\uE000]/.test(rest)) {
+            const part = trimmed.slice(start, closeIdx + 1).trim();
+            if (part) sentences.push(part);
+            start = closeIdx + 1;
+          }
+        }
+        continue;
+      }
+    }
+    if (parenDepth === 0 && (ch === "." || ch === "!" || ch === "?")) {
+      let end = i;
+      while (end + 1 < trimmed.length && /[.!?]/.test(trimmed[end + 1])) end += 1;
+      const punct = trimmed.slice(i, end + 1);
+      while (end + 1 < trimmed.length && /["')\]]/.test(trimmed[end + 1])) end += 1;
+      const after = trimmed.slice(end + 1);
+      if (!after || /^\s+[A-Z0-9"'\u201C\u2018(\uE000]/.test(after)) {
+        const candidate = trimmed.slice(start, end + 1).trim();
+        if (punct === "." && THINK_ABBREVIATION_ENDING.test(candidate)) {
+          i = end;
+          continue;
+        }
+        if (candidate) sentences.push(candidate);
+        start = end + 1;
+        i = end;
+      }
+    }
+  }
+
+  const tail = trimmed.slice(start).trim();
+  if (tail) sentences.push(tail);
+  return sentences;
+}
+
+function isNoisyOrInternalSentence(sentence: string): boolean {
+  const clean = sentence.trim();
+  if (!clean || THINK_TRIVIAL_FILLER.test(clean)) return true;
+  if (internalProgress.test(clean)) return true;
+  return THINK_NOISE_PATTERN.test(clean);
+}
+
+function extractCleanThoughtCandidates(sentence: string): string[] {
+  if (!isNoisyOrInternalSentence(sentence)) return [sentence];
+  if (!/[;\u2014]| - /.test(sentence)) return [];
+  const clauses = sentence.split(/;\s*|\s+[\u2014-]\s+/);
+  const rescued: string[] = [];
+  for (const clause of clauses) {
+    const clean = clause.trim();
+    if (clean.length < 12 || isNoisyOrInternalSentence(clean)) continue;
+    rescued.push(clean.replace(/^[a-z]/, (c) => c.toUpperCase()));
+  }
+  return rescued;
+}
+
+function thoughtTokens(text: string, includeWeakVerbs: boolean): Set<string> {
+  const words = text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !THOUGHT_STOP_WORDS.has(w) && (includeWeakVerbs || !THOUGHT_WEAK_VERBS.has(w)));
+  return new Set(words);
+}
+
+function areSimilarThoughtClauses(a: string, b: string, strictTrace = false): boolean {
+  const normA = a.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  const normB = b.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+  if (!normA || !normB) return false;
+  if (normA === normB) return true;
+  const [shorter, longer] = normA.length <= normB.length ? [normA, normB] : [normB, normA];
+  if (shorter.length >= 18 && longer.includes(shorter)) return true;
+
+  const setA = thoughtTokens(a, strictTrace);
+  const setB = thoughtTokens(b, strictTrace);
+  if (setA.size === 0 || setB.size === 0) return false;
+  let shared = 0;
+  for (const token of setA) {
+    if (setB.has(token)) shared += 1;
+  }
+  const union = setA.size + setB.size - shared;
+  const jaccard = union > 0 ? shared / union : 0;
+  return jaccard >= (strictTrace ? 0.85 : 0.72);
+}
+
+function trimThoughtAtWordBoundary(text: string, maxChars: number): string {
+  const clean = text.trim();
+  if (clean.length <= maxChars) return clean;
+  const slice = clean.slice(0, maxChars - 1);
+  const lastSpace = slice.lastIndexOf(" ");
+  const cut = lastSpace >= Math.floor(maxChars * 0.55) ? slice.slice(0, lastSpace) : slice;
+  return `${cut.replace(/[,;:\-\s]+$/, "")}\u2026`;
+}
+
+/**
+ * Distills raw model `<think>` reasoning and non-trivial execution traces into a
+ * minimal, readable summary without leaking prompt, policy, or tool-protocol noise.
+ */
+export function formatMinimalThinkingText(rawThinking: string | null, traceLines?: string[]): string | null {
+  const MAX_POINTS = 3;
+  const MAX_THINK_CHARS = 215;
+
+  const candidatePoints: string[] = [];
+  if (rawThinking && typeof rawThinking === "string") {
+    const stripped = rawThinking
+      .replace(/<tool_call>[\s\S]*?<\/tool_call>/gi, " ")
+      .replace(/<tool_call\b[^>]*>[\s\S]*$/gi, " ")
+      .replace(/<function=[^>]*>[\s\S]*?<\/function>/gi, " ")
+      .replace(/<function=[^>]*>[^\n<]*/gi, " ")
+      .replace(/<parameter=[^>]*>[\s\S]*?<\/parameter>/gi, " ")
+      .replace(/<call_search>[\s\S]*?<\/call_search>/gi, " ")
+      .replace(/<\/?(?:think|tool_call|function(?:=[^>]*)?|parameter(?:=[^>]*)?|call_search)\b[^>]*>/gi, " ")
+      .replace(/\r\n?/g, "\n");
+
+    const { masked, tokens } = maskProtectedThinkTokens(stripped);
+    const normalizedGlued = masked.replace(/([a-z0-9)"'\u2019\u201D\uE001])(\.{2,3}|[.!?:])([A-Z])/g, "$1$2 $3");
+
+    for (const rawLine of normalizedGlued.split("\n")) {
+      const cleanedLine = rawLine
+        .replace(/^(?:#{1,4}\s*)?(?:\*{1,2}|_{1,2})?(?:Reasoning|Thinking|Thought|Internal\s+Reasoning)(?:\s+Process)?(?:\*{1,2}|_{1,2})?:\s*$/i, "")
+        .replace(/^\s*(?:[-*\u2022]+|\d+[.)])\s+/, "")
+        .replace(/[ \t]+/g, " ")
+        .trim();
+      if (!cleanedLine) continue;
+      for (const maskedSentence of splitThinkLineIntoSentences(cleanedLine)) {
+        const sentence = unmaskProtectedThinkTokens(maskedSentence, tokens).replace(/\s+/g, " ").trim();
+        for (const candidate of extractCleanThoughtCandidates(sentence)) {
+          if (!candidatePoints.some((existing) => areSimilarThoughtClauses(existing, candidate, false))) {
+            candidatePoints.push(candidate);
+          }
+        }
+      }
+    }
+  }
+
+  const selected: string[] = [];
+  let usedChars = 0;
+  for (const candidate of candidatePoints) {
+    if (selected.length >= MAX_POINTS) break;
+    if (selected.length === 0) {
+      const first = candidate.length > MAX_THINK_CHARS ? trimThoughtAtWordBoundary(candidate, MAX_THINK_CHARS) : candidate;
+      selected.push(first);
+      usedChars = first.length;
+      if (candidate.length > MAX_THINK_CHARS) break;
+      continue;
+    }
+    const projectedTotal = (selected.length === 1 ? 2 + usedChars : usedChars) + 3 + candidate.length;
+    if (projectedTotal > MAX_THINK_CHARS) break;
+    if (selected.length === 1) usedChars += 2;
+    selected.push(candidate);
+    usedChars += 3 + candidate.length;
+  }
+
+  const formattedThoughts = selected.length === 0
+    ? null
+    : selected.length === 1
+      ? selected[0]
+      : selected.map((point) => `\u2022 ${point}`).join("\n");
+
+  const cleanedTraces: string[] = [];
+  const seenTraceKeys = new Set<string>();
+  for (const rawTrace of traceLines || []) {
+    if (!rawTrace || typeof rawTrace !== "string") continue;
+    const normalizedTrace = rawTrace.replace(/\s+/g, " ").replace(/^(?:[-*\u2022]+)\s+/, "").trim();
+    if (!normalizedTrace || THINK_TRIVIAL_FILLER.test(normalizedTrace)) continue;
+    const key = normalizedTrace.toLowerCase().replace(/[^a-z0-9\s]/g, " ").replace(/\s+/g, " ").trim();
+    if (!key || seenTraceKeys.has(key)) continue;
+    if (selected.some((thought) => areSimilarThoughtClauses(thought, normalizedTrace, true))) continue;
+    seenTraceKeys.add(key);
+    cleanedTraces.push(trimThoughtAtWordBoundary(normalizedTrace, 100));
+    if (cleanedTraces.length >= 3) break;
+  }
+
+  const formattedTraces = cleanedTraces.length > 0
+    ? cleanedTraces.map((line) => `- ${line}`).join("\n")
+    : null;
+
+  if (formattedThoughts && formattedTraces) return `${formattedThoughts}\n${formattedTraces}`;
+  return formattedThoughts || formattedTraces;
 }
 
 /**

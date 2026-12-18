@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import VoidImageSkeleton from "@/components/VoidImageSkeleton";
 import DynamicLoader from "@/components/DynamicLoader";
+import AuthLoaderPreviewCard from "./AuthLoaderPreviewCard";
 
 export default function LoaderPreview() {
   if (process.env.NODE_ENV !== "development") notFound();
@@ -24,6 +25,8 @@ export default function LoaderPreview() {
         <div style={{ width: "100%", maxWidth: 340, marginTop: 32 }}>
           <VoidImageSkeleton />
         </div>
+        <h1 style={{ fontSize: 14, marginTop: 40, marginBottom: 24 }}>Authentication screen (click to replay)</h1>
+        <AuthLoaderPreviewCard />
       </section>
     </main>
   );

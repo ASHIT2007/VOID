@@ -3,11 +3,12 @@
 import { useState, useEffect, useRef, type ReactNode } from "react";
 import NextImage from "next/image";
 import { motion, AnimatePresence } from "framer-motion";
-import { X, Menu, Sliders, Network, Workflow, Route, User, Monitor, CheckCircle2, Save, Trash2, Download, LogOut, Upload, Sun, Moon, ChevronDown, ChevronRight, Lock } from "lucide-react";
+import { X, Menu, Sliders, Network, Workflow, Route, Plug, User, Monitor, CheckCircle2, Save, Trash2, Download, LogOut, Camera, Sun, Moon, ChevronDown, ChevronRight, Lock, ShieldCheck } from "lucide-react";
 import { useTheme } from "./ThemeProvider";
 import { supabase } from "@/lib/supabase";
 import { rememberLoginProfile } from "@/lib/login-profile";
 import ProviderSettings from './ProviderSettings';
+import IntegrationsSettings from './IntegrationsSettings';
 import VoidSelect from './ui/VoidSelect';
 import PersonalizationSettings from './PersonalizationSettings';
 import type { PersonalizationConfig } from '@void/shared/personalization.mjs';
@@ -23,7 +24,7 @@ interface SessionUsage {
   } | undefined;
 }
 
-type SettingsTab = "general" | "models" | "providers" | "orchestration" | "routing" | "display" | "account";
+type SettingsTab = "general" | "models" | "providers" | "orchestration" | "routing" | "integrations" | "display" | "account";
 
 interface SelectOption {
   value: string;
@@ -153,6 +154,7 @@ export default function SettingsPage({ onClose, sessionUsage, onClearChats, init
     { id: "providers", label: "AI Providers", icon: Network },
     { id: "orchestration", label: "Orchestration", icon: Workflow },
     { id: "routing", label: "Routing", icon: Route },
+    { id: "integrations", label: "Integrations", icon: Plug },
     { id: "display", label: "Display", icon: Monitor },
     { id: "account", label: "Account", icon: User },
   ];
@@ -164,22 +166,24 @@ export default function SettingsPage({ onClose, sessionUsage, onClearChats, init
       initial={{ opacity: 0 }}
       animate={{ opacity: 1 }}
       exit={{ opacity: 0 }}
-      className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex justify-center items-center p-2 sm:p-8"
+      transition={{ duration: 0.14 }}
+      className="fixed inset-0 z-50 bg-black/75 backdrop-blur-[4px] flex justify-center items-center p-2 sm:p-8"
     >
       <motion.div 
-        initial={{ scale: 0.95, opacity: 0, y: 20 }}
+        initial={{ scale: 0.98, opacity: 0, y: 8 }}
         animate={{ scale: 1, opacity: 1, y: 0 }}
-        exit={{ scale: 0.95, opacity: 0, y: 20 }}
-        transition={{ type: "spring", damping: 25, stiffness: 300 }}
+        exit={{ scale: 0.98, opacity: 0, y: 6 }}
+        transition={{ duration: 0.16, ease: [0.22, 1, 0.36, 1] }}
         className="bg-white dark:bg-[#1E1E1E] w-full max-w-5xl h-[92vh] sm:h-[85vh] rounded-2xl shadow-2xl border border-gray-200 dark:border-[#2A2A2A] flex flex-col sm:flex-row overflow-hidden relative"
       >
         {/* Desktop Close Button */}
         <button 
           onClick={closeSettings}
-          className="hidden sm:block absolute top-6 right-6 p-2 text-gray-500 hover:text-gray-900 dark:hover:text-white bg-gray-100 hover:bg-gray-200 dark:bg-[#2A2A2A] dark:hover:bg-[#333] rounded-full transition-colors z-20"
+          className="hidden sm:flex items-center justify-center absolute top-5 right-5 size-9 text-gray-500 hover:text-gray-900 dark:hover:text-white bg-gray-100 hover:bg-gray-200 dark:bg-[#2A2A2A] dark:hover:bg-[#333] rounded-full transition-colors z-20"
           title="Close Settings"
+          aria-label="Close Settings"
         >
-          <X size={18} />
+          <X size={17} />
         </button>
 
         {/* Mobile Header Bar */}
@@ -291,14 +295,14 @@ export default function SettingsPage({ onClose, sessionUsage, onClearChats, init
             <PersonalizationSettings preview={preview} onSaved={setPersonalization} onDirty={setPersonalizationDirty} />
 
           </div>
-          <AnimatePresence mode="wait">
-            
-            {/* DISPLAY TAB */}
-            {activeTab === "display" && (
-              <motion.div key="display" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="max-w-3xl mx-auto space-y-8">
-                <div>
-                  <h3 className="text-3xl font-bold text-gray-900 dark:text-white tracking-tight mb-2">Display</h3>
-                </div>
+          <div hidden={activeTab !== 'integrations'} className="mx-auto max-w-3xl space-y-8">
+            <IntegrationsSettings preview={preview} />
+          </div>
+          <div hidden={activeTab !== 'display'} className="mx-auto max-w-3xl space-y-6">
+            <div className="flex items-center gap-2.5 pr-10">
+              <Monitor size={18} className="text-neutral-400" />
+              <h3 className="text-lg font-semibold tracking-tight text-gray-900 dark:text-white">Display</h3>
+            </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                   <div className="bg-gray-50 dark:bg-[#1A1A1A] p-6 rounded-xl border border-gray-200 dark:border-[#2A2A2A]">
@@ -363,47 +367,44 @@ export default function SettingsPage({ onClose, sessionUsage, onClearChats, init
                     {isSavingDisplay ? "Saving..." : displaySaved ? "Saved!" : "Save Changes"}
                   </button>
                 </div>
-              </motion.div>
-            )}
+          </div>
 
-            {/* ACCOUNT TAB */}
-            {activeTab === "account" && (
-              <motion.div key="account" initial={{ opacity: 0, x: 20 }} animate={{ opacity: 1, x: 0 }} exit={{ opacity: 0, x: -20 }} className="mx-auto max-w-3xl space-y-5">
-                <h3 className="text-2xl font-semibold tracking-tight text-neutral-900 dark:text-white">Account</h3>
-                <section className="flex items-center gap-4 rounded-2xl border border-black/10 p-5 dark:border-white/10">
+          <div hidden={activeTab !== 'account'} className="mx-auto max-w-3xl space-y-4">
+                <div className="flex items-center gap-2.5 pr-10">
+                  <User size={18} className="text-neutral-400" />
+                  <h3 className="text-lg font-semibold tracking-tight text-neutral-900 dark:text-white">Account</h3>
+                </div>
+                <section className="flex items-center gap-4 rounded-2xl border border-black/10 p-4 dark:border-white/10 sm:p-5">
                   <div className="relative shrink-0">
                     <div className="flex size-14 items-center justify-center overflow-hidden rounded-full bg-neutral-100 dark:bg-neutral-800">
                       {profileDp ? <NextImage unoptimized width={56} height={56} src={profileDp} alt="Profile picture" className="size-full object-cover" /> : <span className="text-xl font-medium text-neutral-500">{userEmail.charAt(0).toUpperCase()}</span>}
                     </div>
                     <input type="file" accept="image/*" ref={fileInputRef} onChange={handleDpUpload} className="hidden" aria-label="Profile picture" />
-                    <button type="button" onClick={() => fileInputRef.current?.click()} className="absolute -bottom-1 -right-1 flex size-6 items-center justify-center rounded-full border border-black/10 bg-white text-neutral-900 dark:border-white/15 dark:bg-neutral-200" aria-label="Change profile picture"><Upload size={11} /></button>
+                    <button type="button" onClick={() => fileInputRef.current?.click()} className="absolute -bottom-1 -right-1 flex size-6 items-center justify-center rounded-full border border-black/10 bg-white text-neutral-900 shadow-sm dark:border-white/15 dark:bg-neutral-200" aria-label="Change profile picture" title="Upload photo"><Camera size={11} /></button>
                   </div>
                   <div className="min-w-0 flex-1">
-                    <p className="break-all text-sm font-medium text-neutral-900 dark:text-neutral-100">{userEmail}</p>
-                    <button type="button" onClick={() => setShowPlanBenefits(!showPlanBenefits)} aria-expanded={showPlanBenefits} aria-controls="account-plan-details" className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-black/10 px-2.5 py-1 text-[11px] text-neutral-600 hover:bg-black/5 dark:border-white/10 dark:text-neutral-300 dark:hover:bg-white/5">
-                      {isAdmin ? <CheckCircle2 size={12} /> : <Lock size={12} />}{isAdmin ? 'Administrator Pro' : 'Free plan'}<ChevronDown size={12} className={`transition-transform motion-reduce:transition-none ${showPlanBenefits ? 'rotate-180' : ''}`} />
+                    <p className="truncate text-sm font-medium text-neutral-900 dark:text-neutral-100">{userEmail}</p>
+                    <button type="button" onClick={() => setShowPlanBenefits(!showPlanBenefits)} aria-expanded={showPlanBenefits} aria-controls="account-plan-details" className="mt-2 inline-flex items-center gap-1.5 rounded-full border border-black/10 px-2.5 py-1 text-[11px] font-medium text-neutral-600 hover:bg-black/5 dark:border-white/10 dark:text-neutral-300 dark:hover:bg-white/5">
+                      {isAdmin ? <ShieldCheck size={12} /> : <Lock size={12} />}{isAdmin ? 'Admin Pro' : 'Free'}<ChevronDown size={12} className={`transition-transform motion-reduce:transition-none ${showPlanBenefits ? 'rotate-180' : ''}`} />
                     </button>
                   </div>
                 </section>
                 <AnimatePresence>{showPlanBenefits && <AccountAccessPanel accountPlan={accountPlan} onClose={() => setShowPlanBenefits(false)} />}</AnimatePresence>
                 <div className="divide-y divide-black/5 rounded-2xl border border-black/10 dark:divide-white/5 dark:border-white/10">
-                  <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-                    <span className="flex items-center gap-2 text-sm"><Download size={15} className="text-neutral-500" />Data backup</span>
-                    <button type="button" onClick={handleExportData} className="rounded-xl border border-black/10 px-3 py-2 text-xs hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/5">Export JSON</button>
+                  <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                    <span className="flex items-center gap-2.5 text-xs font-medium"><Download size={15} className="text-neutral-500" />Export data</span>
+                    <button type="button" onClick={handleExportData} className="inline-flex items-center gap-1.5 rounded-xl border border-black/10 px-3 py-1.5 text-xs font-medium hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/5"><Download size={12} />JSON</button>
                   </div>
-                  <div className="flex flex-wrap items-center justify-between gap-3 p-4">
-                    <span className="flex items-center gap-2 text-sm"><LogOut size={15} className="text-neutral-500" />This device</span>
-                    <button type="button" onClick={handleSignOut} className="rounded-xl border border-black/10 px-3 py-2 text-xs hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/5">Sign out</button>
+                  <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                    <span className="flex items-center gap-2.5 text-xs font-medium"><Trash2 size={15} className="text-neutral-500" />Clear chats</span>
+                    <button type="button" onClick={handleClearChats} className="inline-flex items-center gap-1.5 rounded-xl border border-black/10 px-3 py-1.5 text-xs font-medium hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/5"><Trash2 size={12} />Clear</button>
                   </div>
-                  <details className="p-4 text-sm">
-                    <summary className="cursor-pointer text-neutral-500">Chat data</summary>
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3"><p className="text-xs text-neutral-500">Permanently delete all chats and folders.</p><button type="button" onClick={handleClearChats} className="flex items-center gap-2 rounded-xl border border-black/10 px-3 py-2 text-xs hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/5"><Trash2 size={13} />Clear all chats</button></div>
-                  </details>
+                  <div className="flex items-center justify-between gap-3 px-4 py-3.5">
+                    <span className="flex items-center gap-2.5 text-xs font-medium"><LogOut size={15} className="text-neutral-500" />Session</span>
+                    <button type="button" onClick={handleSignOut} className="inline-flex items-center gap-1.5 rounded-xl border border-black/10 px-3 py-1.5 text-xs font-medium hover:bg-black/5 dark:border-white/10 dark:hover:bg-white/5"><LogOut size={12} />Sign out</button>
+                  </div>
                 </div>
-              </motion.div>
-            )}
-
-          </AnimatePresence>
+          </div>
         </div>
       </motion.div>
 

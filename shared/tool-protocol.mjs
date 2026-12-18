@@ -1,6 +1,20 @@
 // A few providers emit function calls as text instead of structured tool_calls.
 // Keep that control protocol out of answers, while preserving code examples.
-export const TOOL_NAMES = ['web_search', 'web_fetch', 'news_search', 'academic_search', 'image_search', 'generate_image', 'edit_image', 'calculator', 'code_execution', 'file_read', 'file_write', 'memory_set', 'memory_get', 'memory_delete', 'memory_list', 'conversation_search', 'weather_fetch', 'currency_convert', 'stock_quote', 'maps_search', 'render_diagram', 'render_chart', 'tool_search', 'generate_document', 'generate_spreadsheet', 'generate_presentation', 'generate_pdf', 'usage_tracker', 'provider_router'];
+export const TOOL_NAMES = [
+  'web_search', 'web_fetch', 'news_search', 'academic_search', 'image_search',
+  'generate_image', 'edit_image', 'calculator', 'code_execution', 'file_read',
+  'file_write', 'memory_set', 'memory_get', 'memory_delete', 'memory_list',
+  'conversation_search', 'weather_fetch', 'currency_convert', 'stock_quote',
+  'maps_search', 'render_diagram', 'render_chart', 'tool_search',
+  'generate_document', 'generate_spreadsheet', 'generate_presentation', 'generate_pdf',
+  'usage_tracker', 'provider_router',
+];
+
+function isKnownProtocolTool(name, knownTools) {
+  return knownTools.has(name)
+    || /^(?:github|notion|slack)_[a-z0-9_]+$/i.test(name)
+    || /^mcp__[a-z0-9_]+$/i.test(name);
+}
 
 export function requestsToolExample(prompt = '') {
   return /\b(?:example|sample|schema|payload|syntax|format|json|xml|code|tutorial)\b/i.test(prompt)
@@ -57,10 +71,10 @@ function normalizeJsonToolCall(obj, knownTools) {
 
   if (obj.functionCall && typeof obj.functionCall === 'object') return normalizeJsonToolCall({ ...obj.functionCall, tool: obj.functionCall.name }, knownTools);
 
-  const rawName = obj.action || obj.name || obj.tool || obj.tool_name || (knownTools.has(String(obj.type).replace(/^functions[.:]/, '')) ? obj.type : undefined);
-  const name = typeof rawName === 'string' && knownTools.has(rawName.replace(/^functions[.:]/, '')) ? rawName.replace(/^functions[.:]/, '') : rawName;
+  const rawName = obj.action || obj.name || obj.tool || obj.tool_name || (isKnownProtocolTool(String(obj.type).replace(/^functions[.:]/, ''), knownTools) ? obj.type : undefined);
+  const name = typeof rawName === 'string' && isKnownProtocolTool(rawName.replace(/^functions[.:]/, ''), knownTools) ? rawName.replace(/^functions[.:]/, '') : rawName;
   if (typeof name !== 'string' || !/^[a-zA-Z0-9_.-]+$/.test(name)) return null;
-  if (!knownTools.has(name) && typeof obj.tool !== 'string' && typeof obj.tool_name !== 'string' && obj.type !== 'tool_use') return null;
+  if (!isKnownProtocolTool(name, knownTools) && typeof obj.tool !== 'string' && typeof obj.tool_name !== 'string' && obj.type !== 'tool_use') return null;
 
   let args = {};
   const rawArgs = obj.arguments !== undefined ? obj.arguments
@@ -269,6 +283,167 @@ function extractJsonCalls(text, { streaming = false, knownTools = new Set(TOOL_N
   return { text: visible, calls, hasProtocol, incomplete, invalid };
 }
 
+function extractBalancedParens(text, startIndex) {
+  if (text[startIndex] !== '(') return null;
+  let depth = 0;
+  let quote = null;
+  let escape = false;
+  for (let i = startIndex; i < text.length; i++) {
+    const ch = text[i];
+    if (escape) { escape = false; continue; }
+    if (ch === '\\') { escape = true; continue; }
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '(') depth++;
+    else if (ch === ')') {
+      depth--;
+      if (depth === 0) return { raw: text.slice(startIndex + 1, i), start: startIndex, end: i + 1 };
+    }
+  }
+  return null;
+}
+
+function splitTopLevelCommas(text) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  let quote = null;
+  let escape = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (escape) { escape = false; continue; }
+    if (ch === '\\') { escape = true; continue; }
+    if (quote) {
+      if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === '"' || ch === "'") { quote = ch; continue; }
+    if (ch === '(' || ch === '[' || ch === '{') depth++;
+    else if (ch === ')' || ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) {
+      parts.push(text.slice(start, i));
+      start = i + 1;
+    }
+  }
+  parts.push(text.slice(start));
+  return parts;
+}
+
+function parseScalarOrJson(raw) {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  if (trimmed === 'true' || trimmed === 'True') return true;
+  if (trimmed === 'false' || trimmed === 'False') return false;
+  if (trimmed === 'null' || trimmed === 'None') return null;
+  if (/^-?\d+(?:\.\d+)?$/.test(trimmed)) return Number(trimmed);
+  if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || trimmed.startsWith('{') || trimmed.startsWith('[')) {
+    try { return JSON.parse(trimmed); } catch {}
+  }
+  if (trimmed.startsWith("'") && trimmed.endsWith("'") && trimmed.length >= 2) {
+    return trimmed.slice(1, -1).replace(/\\'/g, "'").replace(/\\\\/g, '\\');
+  }
+  return trimmed.replace(/^["']|["']$/g, '');
+}
+
+function parseFunctionArgs(inner) {
+  const trimmed = inner.trim();
+  if (!trimmed) return {};
+  if (trimmed.startsWith('{')) {
+    try {
+      const obj = JSON.parse(trimmed);
+      return obj && typeof obj === 'object' && !Array.isArray(obj) ? obj : null;
+    } catch {
+      return null;
+    }
+  }
+  const args = Object.create(null);
+  const parts = splitTopLevelCommas(trimmed);
+  for (const part of parts) {
+    const segment = part.trim();
+    if (!segment) continue;
+    let sepIndex = -1;
+    let quote = null;
+    let escape = false;
+    for (let i = 0; i < segment.length; i++) {
+      const ch = segment[i];
+      if (escape) { escape = false; continue; }
+      if (ch === '\\') { escape = true; continue; }
+      if (quote) { if (ch === quote) quote = null; continue; }
+      if (ch === '"' || ch === "'") { quote = ch; continue; }
+      if (ch === ':' || ch === '=') { sepIndex = i; break; }
+    }
+    if (sepIndex <= 0) return null;
+    const key = segment.slice(0, sepIndex).trim().replace(/^["']|["']$/g, '');
+    if (!/^[a-zA-Z_][a-zA-Z0-9_.-]*$/.test(key) || ['__proto__', 'constructor', 'prototype'].includes(key)) return null;
+    args[key] = parseScalarOrJson(segment.slice(sepIndex + 1));
+  }
+  return Object.keys(args).length > 0 ? args : null;
+}
+
+function extractFunctionStyleCalls(text, { streaming = false, knownTools = new Set(TOOL_NAMES) } = {}) {
+  let visible = text;
+  const calls = [];
+  let hasProtocol = false;
+  let incomplete = false;
+
+  const pattern = /(^|[\s\[(>])(?:functions[.:]|call:)?([a-zA-Z0-9_.-]+)\s*\(/gi;
+  let match;
+  while ((match = pattern.exec(visible)) !== null) {
+    const lead = match[1] || '';
+    const toolStart = match.index + lead.length;
+    if (isLiteral(visible, toolStart)) continue;
+    const name = match[2];
+    if (!isKnownProtocolTool(name, knownTools)) continue;
+
+    const openParen = pattern.lastIndex - 1;
+    const balanced = extractBalancedParens(visible, openParen);
+    if (!balanced) {
+      hasProtocol = true;
+      visible = visible.slice(0, toolStart);
+      if (!streaming) incomplete = true;
+      break;
+    }
+
+    const args = parseFunctionArgs(balanced.raw);
+    if (!args) {
+      pattern.lastIndex = balanced.end;
+      continue;
+    }
+
+    hasProtocol = true;
+    calls.push({ name, arguments: args });
+    let cutStart = toolStart;
+    let cutEnd = balanced.end;
+    if (cutStart > 0 && visible[cutStart - 1] === '(' && visible.slice(Math.max(0, cutStart - 6), cutStart) === 'print(') {
+      cutStart -= 6;
+      if (visible[cutEnd] === ')') cutEnd++;
+    }
+    visible = visible.slice(0, cutStart) + visible.slice(cutEnd);
+    pattern.lastIndex = cutStart;
+  }
+
+  if (streaming && !incomplete) {
+    const tailMatch = visible.match(/(?:^|[\s\[(])((?:functions[.:]|call:)?([a-z][a-z0-9_]{2,}))(?:\s*)?$/i);
+    if (tailMatch && !isLiteral(visible, visible.length - tailMatch[1].length)) {
+      const candidate = tailMatch[2].toLowerCase();
+      const matchesPrefix = candidate.includes('_') && (
+        [...knownTools].some(n => n.toLowerCase().startsWith(candidate))
+        || /^(?:github|notion|slack|gdrive|gmail|gcal|mcp)_/i.test(candidate)
+        || ['github_', 'notion_', 'slack_', 'gdrive_', 'gmail_', 'gcal_', 'mcp__']
+          .some(prefix => prefix.startsWith(candidate))
+      );
+      if (matchesPrefix) {
+        visible = visible.slice(0, visible.length - tailMatch[1].length);
+      }
+    }
+  }
+
+  return { text: visible, calls, hasProtocol, incomplete };
+}
+
 function extractFencedProtocol(text, options) {
   let visible = ''; let cursor = 0;
   const calls = []; let hasProtocol = false; let incomplete = false; let invalid = false;
@@ -279,15 +454,19 @@ function extractFencedProtocol(text, options) {
     closePattern.lastIndex = fences.lastIndex;
     const close = closePattern.exec(text);
     const end = close ? closePattern.lastIndex : text.length;
-    if (options.preserveExamples || !/^(?:json|tool[_-]?calls?|function[_-]?calls?|text|plaintext)?\s*$/i.test(opening[2])) { fences.lastIndex = end; continue; }
+    if (options.preserveExamples || !/^(?:json|tool[_-]?(?:calls?|code)|function[_-]?calls?|text|plaintext)?\s*$/i.test(opening[2])) { fences.lastIndex = end; continue; }
     visible += text.slice(cursor, opening.index);
     const body = text.slice(fences.lastIndex, close ? close.index : end);
-    const result = extractJsonCalls(body, { ...options, streaming: !close });
-    if (result.hasProtocol || result.incomplete) {
-      hasProtocol = true; calls.push(...result.calls); incomplete ||= !close || result.incomplete;
-      invalid ||= result.invalid;
-      // Remove the transport wrapper as well as the call itself.
-      if (close) visible += result.text.trim() ? result.text : '';
+    const jsonRes = extractJsonCalls(body, { ...options, streaming: !close });
+    const bracketRes = extractBracketToolUse(jsonRes.text, { ...options, streaming: !close });
+    const fnRes = extractFunctionStyleCalls(bracketRes.text, { ...options, streaming: !close });
+    const hasInner = jsonRes.hasProtocol || jsonRes.incomplete || bracketRes.hasProtocol || bracketRes.incomplete || fnRes.hasProtocol || fnRes.incomplete;
+    if (hasInner) {
+      hasProtocol = true;
+      calls.push(...jsonRes.calls, ...bracketRes.calls, ...fnRes.calls);
+      incomplete ||= !close || jsonRes.incomplete || bracketRes.incomplete || fnRes.incomplete;
+      invalid ||= jsonRes.invalid || bracketRes.invalid;
+      if (close) visible += fnRes.text.trim() ? fnRes.text : '';
     } else if (!close && options.streaming) {
       // Buffer ambiguous JSON fences so partial control JSON never flashes.
     } else visible += text.slice(opening.index, end);
@@ -298,6 +477,77 @@ function extractFencedProtocol(text, options) {
     const fragment = visible.match(/(?:^|\n)[ \t]{0,3}(?:`+|~+)(?:j(?:s(?:o(?:n)?)?)?|tool[_-]?[a-z]*|function[_-]?[a-z]*|text|plaintext)?$/i);
     if (fragment && !isLiteral(visible, fragment.index + (fragment[0].startsWith('\n') ? 1 : 0))) visible = visible.slice(0, fragment.index);
   }
+  return { text: visible, calls, hasProtocol, incomplete, invalid };
+}
+
+function extractBracketToolUse(text, { streaming = false, knownTools = new Set(TOOL_NAMES) } = {}) {
+  let visible = text;
+  const calls = [];
+  let hasProtocol = false;
+  let incomplete = false;
+  let invalid = false;
+
+  const opener = /\[Tool\s+use\s*:\s*([a-zA-Z0-9_.-]+)/gi;
+  let match;
+  while ((match = opener.exec(visible)) !== null) {
+    if (isLiteral(visible, match.index)) continue;
+    const rawName = match[1];
+    const name = rawName.replace(/^functions[.:]/i, '');
+    if (!isKnownProtocolTool(name, knownTools)) continue;
+
+    hasProtocol = true;
+    const afterName = opener.lastIndex;
+    let cursor = afterName;
+    while (cursor < visible.length && /\s/.test(visible[cursor])) cursor++;
+
+    if (visible[cursor] === '{') {
+      const block = extractBalancedBlock(visible, cursor);
+      if (!block) {
+        visible = visible.slice(0, match.index);
+        if (!streaming) incomplete = true;
+        break;
+      }
+      let endIdx = block.end;
+      while (endIdx < visible.length && /\s/.test(visible[endIdx])) endIdx++;
+      if (visible[endIdx] === ']') endIdx++;
+      else if (endIdx >= visible.length && streaming) {
+        visible = visible.slice(0, match.index);
+        break;
+      }
+      try {
+        const parsed = JSON.parse(block.raw);
+        const args = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+        calls.push({ name, arguments: args });
+      } catch {
+        invalid = true;
+      }
+      visible = visible.slice(0, match.index) + visible.slice(endIdx);
+      opener.lastIndex = match.index;
+      continue;
+    }
+
+    if (visible[cursor] === ']') {
+      calls.push({ name, arguments: {} });
+      visible = visible.slice(0, match.index) + visible.slice(cursor + 1);
+      opener.lastIndex = match.index;
+      continue;
+    }
+
+    visible = visible.slice(0, match.index);
+    if (!streaming) incomplete = true;
+    break;
+  }
+
+  if (streaming && !incomplete) {
+    const start = visible.lastIndexOf('[');
+    if (start >= 0 && !isLiteral(visible, start)) {
+      const tail = visible.slice(start).toLowerCase();
+      if ('[tool use:'.startsWith(tail) || /^\[tool\s+use\s*:[^\]]*$/i.test(tail)) {
+        visible = visible.slice(0, start);
+      }
+    }
+  }
+
   return { text: visible, calls, hasProtocol, incomplete, invalid };
 }
 
@@ -348,6 +598,23 @@ export function extractToolProtocol(text, { streaming = false, knownToolNames = 
       if (!streaming) { incomplete = true; hasProtocol = true; }
     }
   }
+
+  const bracketResult = extractBracketToolUse(visible, { streaming, knownTools });
+  if (bracketResult.hasProtocol) {
+    hasProtocol = true;
+    calls.push(...bracketResult.calls);
+  }
+  if (bracketResult.incomplete) incomplete = true;
+  invalid ||= bracketResult.invalid;
+  visible = bracketResult.text;
+
+  const fnResult = extractFunctionStyleCalls(visible, { streaming, knownTools });
+  if (fnResult.hasProtocol) {
+    hasProtocol = true;
+    calls.push(...fnResult.calls);
+  }
+  if (fnResult.incomplete) incomplete = true;
+  visible = fnResult.text;
 
   const jsonResult = extractJsonCalls(visible, { streaming, knownTools });
   if (jsonResult.hasProtocol) {

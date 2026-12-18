@@ -155,4 +155,56 @@ describe('text-form tool protocol', () => {
       expect(result.hasProtocol).toBe(true); expect(result.invalid || result.incomplete).toBe(true);
     }
   });
+
+  it('extracts and suppresses [Tool use: ...] blocks for connector and MCP tools across streaming boundaries', () => {
+    const raw = '[Tool use: github_read_file {"owner": "ASHIT2007", "repo": "VOID", "path": "README.md"}]';
+    const full = extractToolProtocol(raw);
+    expect(full.text).toBe('');
+    expect(full.hasProtocol).toBe(true);
+    expect(full.incomplete || full.invalid).toBe(false);
+    expect(full.calls).toEqual([{ name: 'github_read_file', arguments: { owner: 'ASHIT2007', repo: 'VOID', path: 'README.md' } }]);
+
+    for (let i = 1; i <= raw.length; i++) {
+      expect(extractToolProtocol(raw.slice(0, i), { streaming: true }).text).toBe('');
+    }
+  });
+
+  it('extracts function-style tool calls (colon & equals kwargs) for search, connectors, and MCP without leaking prose', () => {
+    const cases = [
+      {
+        raw: 'web_search(query: "ASHIT2007 LABH Smart Investment app Powered by LABH SATHI", maxResults: 5, searchDepth: "basic")',
+        expected: { name: 'web_search', arguments: { query: 'ASHIT2007 LABH Smart Investment app Powered by LABH SATHI', maxResults: 5, searchDepth: 'basic' } },
+      },
+      {
+        raw: "github_read_file(owner='ASHIT2007', repo='VOID', path='README.md')",
+        expected: { name: 'github_read_file', arguments: { owner: 'ASHIT2007', repo: 'VOID', path: 'README.md' } },
+      },
+      {
+        raw: 'mcp__cloudflare__search_docs(query: "durable objects", limit: 3)',
+        expected: { name: 'mcp__cloudflare__search_docs', arguments: { query: 'durable objects', limit: 3 } },
+      },
+      {
+        raw: '```tool_code\nweb_search(query="VOID AI", maxResults=3)\n```',
+        expected: { name: 'web_search', arguments: { query: 'VOID AI', maxResults: 3 } },
+      },
+    ];
+
+    for (const item of cases) {
+      const full = extractToolProtocol(item.raw);
+      expect(full.text.trim()).toBe('');
+      expect(full.hasProtocol).toBe(true);
+      expect(full.incomplete || full.invalid).toBe(false);
+      expect(full.calls).toEqual([item.expected]);
+
+      const holdFrom = Math.max(0, item.raw.indexOf('_'));
+      for (let i = holdFrom + 1; i <= item.raw.length; i++) {
+        expect(extractToolProtocol(item.raw.slice(0, i), { streaming: true }).text.trim()).toBe('');
+      }
+    }
+
+    // Ordinary prose mentioning tool names without function calls must stay intact.
+    const prose = 'The web_search tool works well alongside github_read_file when answering questions.';
+    expect(extractToolProtocol(prose).text).toBe(prose);
+    expect(extractToolProtocol(prose).calls).toEqual([]);
+  });
 });

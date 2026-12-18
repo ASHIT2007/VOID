@@ -19,3 +19,11 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - Use `components/VoidWordmark.tsx` for the VOID name logo, including new branding surfaces. It uses the supplied artwork in `public/brand/void-wordmark-black.svg` and `public/brand/void-wordmark-white.svg`; do not recreate the name logo with a font.
 - Use the white wordmark on dark surfaces and the black wordmark on light surfaces. The component follows the app theme by default; set `tone` for surfaces with a fixed background.
 - The VOID black-hole symbol is a separate logo. Preserve its assets and use it independently of the name wordmark.
+
+<!-- BEGIN:nextjs-agent-upgrade -->
+
+## Next.js upgrade reminders
+
+Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
+
+<!-- END:nextjs-agent-upgrade -->

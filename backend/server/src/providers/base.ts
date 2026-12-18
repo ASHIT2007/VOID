@@ -12,11 +12,11 @@ export interface CompletionOptions {
   model?: string;
   temperature?: number;
   max_tokens?: number;
-  reasoning_effort?: 'low' | 'medium' | 'high';
+  reasoning_effort?: 'low' | 'medium' | 'high' | 'max';
   top_p?: number;
   tools?: ChatToolDefinition[];
   tool_choice?: ChatToolChoice;
-  parallel_tool_calls?: boolean;
+  parallel_tool_calls?: boolean; onQuota?: (feedback: import('../lib/rate-limit-headers.js').RateLimitFeedback) => void;
 }
 
 export abstract class BaseProvider {

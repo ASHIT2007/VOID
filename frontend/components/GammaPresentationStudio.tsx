@@ -355,8 +355,8 @@ function SlideImage({
   return (
     <div className={`relative overflow-hidden ${isDark ? "bg-[#18181B]" : "bg-gray-100"} flex items-center justify-center min-h-[220px] ${className || ""}`}>
       {!loaded && (
-        <div className={`absolute inset-0 border flex items-center justify-center min-h-[220px] ${isDark ? "bg-[#18181B] border-[#27272A]" : "bg-gray-100 border-gray-200"}`}>
-          <div className={`flex items-center gap-2.5 text-sm font-medium ${isDark ? "text-gray-200" : "text-gray-700"}`}>
+        <div className={`void-skeleton ${isDark ? "void-skeleton-dark bg-[#18181B] border-[#27272A]" : "bg-gray-100 border-gray-200"} absolute inset-0 z-10 border flex items-center justify-center min-h-[220px]`}>
+          <div className={`relative z-10 flex items-center gap-2.5 text-sm font-medium ${isDark ? "text-gray-200" : "text-gray-700"}`}>
             <ProgressMark />
             <span>Loading visual</span>
           </div>
@@ -365,7 +365,7 @@ function SlideImage({
       <img
         src={currentSrc}
         alt={alt || "Visual"}
-        className={`w-full h-full ${fitMode === "contain" ? "object-contain" : "object-cover"} transition-all duration-700 ease-out ${loaded ? "opacity-100 scale-100" : "opacity-0 scale-105"}`}
+        className={`w-full h-full ${fitMode === "contain" ? "object-contain" : "object-cover"} transition-opacity duration-300 ease-out motion-reduce:transition-none ${loaded ? "opacity-100" : "opacity-0 pointer-events-none"}`}
         onLoad={() => setLoaded(true)}
         onError={handleImageError}
         loading="eager"
@@ -1454,7 +1454,7 @@ export default function GammaPresentationStudio({ data: rawData, onClose }: Gamm
             whileHover={{ rotate: 15, scale: 1.1 }}
             className="p-2 rounded-xl bg-blue-500/10 dark:bg-blue-400/10 text-blue-500 border border-blue-500/20 shrink-0 shadow-inner"
           >
-            <Sparkles size={16} className="animate-pulse" />
+            <Sparkles size={16} />
           </motion.div>
           <div className="min-w-0">
             <h3 className={`text-xs sm:text-sm font-bold truncate max-w-[180px] sm:max-w-md ${currentTheme.text}`}>

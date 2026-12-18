@@ -20,7 +20,7 @@ jobs:
     steps:
       - name: Ping backend /api/ping
         env:
-          TARGET_URL: ${{ secrets.BACKEND_URL || vars.BACKEND_URL }}
+          TARGET_URL: ${{ secrets.BACKEND_URL || vars.BACKEND_URL || 'https://void-exp-be.onrender.com' }}
         run: |
           if [ -z "$TARGET_URL" ]; then
             echo "BACKEND_URL secret/variable is not configured. Skipping ping."

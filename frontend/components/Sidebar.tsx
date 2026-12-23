@@ -44,6 +44,9 @@ interface SidebarProps {
   refreshKey: number;
   userName?: string;
   avatarUrl?: string | null;
+  initialConversations?: Conversation[] | null;
+  initialFolders?: FolderType[] | null;
+  initialSnippets?: SnippetType[] | null;
   sessionUsage?: { 
     llama3_3_pro: { prompt: number, completion: number, total: number },
     llama3_1_fast: { prompt: number, completion: number, total: number },
@@ -63,16 +66,19 @@ export default function Sidebar({
   refreshKey,
   userName = "U",
   avatarUrl = null,
+  initialConversations = null,
+  initialFolders = null,
+  initialSnippets = null,
   sessionUsage = { 
     llama3_3_pro: { prompt: 0, completion: 0, total: 0 },
     llama3_1_fast: { prompt: 0, completion: 0, total: 0 },
     flux_v1: { generated: 0 }
   }
 }: SidebarProps) {
-  const [conversations, setConversations] = useState<Conversation[]>([]);
-  const [folders, setFolders] = useState<FolderType[]>([]);
-  const [snippets, setSnippets] = useState<SnippetType[]>([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [conversations, setConversations] = useState<Conversation[]>(() => initialConversations ?? []);
+  const [folders, setFolders] = useState<FolderType[]>(() => initialFolders ?? []);
+  const [snippets, setSnippets] = useState<SnippetType[]>(() => initialSnippets ?? []);
+  const [isLoading, setIsLoading] = useState(() => initialConversations === null);
   const { theme, toggleTheme } = useTheme();
   const [activeTab, setActiveTab] = useState<string>("chat");
   const [expandedFolders, setExpandedFolders] = useState<Record<string, boolean>>({});

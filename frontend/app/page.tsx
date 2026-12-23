@@ -96,8 +96,16 @@ const EMPTY_SESSION_USAGE = {
     voice_agent: { queries: 0 }
   };
 
+type InitialConversation = { id: string; title: string; created_at: string; folder_id: string | null };
+type InitialFolder = { id: string; name: string };
+type InitialSnippet = { id: string; title: string; language: string; code: string };
+
 export default function Home() {
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
+  const [isAssetsReady, setIsAssetsReady] = useState<boolean>(false);
+  const [initialConversations, setInitialConversations] = useState<InitialConversation[] | null>(null);
+  const [initialFolders, setInitialFolders] = useState<InitialFolder[] | null>(null);
+  const [initialSnippets, setInitialSnippets] = useState<InitialSnippet[] | null>(null);
   const [authenticationError, setAuthenticationError] = useState<string | null>(null);
   const [userName, setUserName] = useState<string>("User");
   
@@ -128,24 +136,65 @@ export default function Home() {
     let currentUserId: string | null = null;
     let authVersion = 0;
 
-    const fetchUsageData = async (user: Session['user']) => {
-      const { data, error } = await supabase
-        .from('profiles')
-        .select('tokens_llama3_3_pro, tokens_llama3_1_fast, images_flux_v1, queries_voice, avatar_url')
-        .eq('id', user.id)
-        .single();
-      
-      if (isActive && currentUserId === user.id && data && !error) {
-        const photo = data.avatar_url || user.user_metadata?.avatar_url || user.user_metadata?.picture || null;
-        setAvatarUrl(photo);
-        if (user.email) rememberLoginProfile(user.email, photo);
-        setSessionUsage((prev: any) => ({
-          ...prev,
-          llama_70b: { ...prev.llama_70b, total: data.tokens_llama3_3_pro || 0 },
-          llama_3_1_fast: { ...prev.llama_3_1_fast, total: data.tokens_llama3_1_fast || 0 },
-          flux_v1: { ...prev.flux_v1, generated: data.images_flux_v1 || 0 },
-          voice_agent: { ...prev.voice_agent, queries: data.queries_voice || 0 }
-        }));
+    const preloadUserAssets = async (user: Session['user'], version: number) => {
+      const preloadImage = (url: string) =>
+        new Promise<void>((resolve) => {
+          const img = new window.Image();
+          const timeout = window.setTimeout(resolve, 2500);
+          img.onload = () => { window.clearTimeout(timeout); resolve(); };
+          img.onerror = () => { window.clearTimeout(timeout); resolve(); };
+          img.src = url;
+        });
+
+      const safetyTimeout = window.setTimeout(() => {
+        if (isActive && version === authVersion) setIsAssetsReady(true);
+      }, 4500);
+
+      try {
+        const [profileRes, convsRes, foldersRes, snippetsRes] = await Promise.allSettled([
+          supabase
+            .from('profiles')
+            .select('tokens_llama3_3_pro, tokens_llama3_1_fast, images_flux_v1, queries_voice, avatar_url')
+            .eq('id', user.id)
+            .single(),
+          supabase.from('conversations').select('*').order('created_at', { ascending: false }),
+          supabase.from('folders').select('*').order('created_at', { ascending: false }),
+          supabase.from('snippets').select('*').order('created_at', { ascending: false }),
+        ]);
+
+        if (!isActive || version !== authVersion || currentUserId !== user.id) return;
+
+        let resolvedAvatar: string | null = user.user_metadata?.avatar_url || user.user_metadata?.picture || null;
+        if (profileRes.status === 'fulfilled' && profileRes.value.data && !profileRes.value.error) {
+          const data = profileRes.value.data;
+          resolvedAvatar = data.avatar_url || resolvedAvatar;
+          setAvatarUrl(resolvedAvatar);
+          if (user.email) rememberLoginProfile(user.email, resolvedAvatar);
+          setSessionUsage((prev: any) => ({
+            ...prev,
+            llama_70b: { ...prev.llama_70b, total: data.tokens_llama3_3_pro || 0 },
+            llama_3_1_fast: { ...prev.llama_3_1_fast, total: data.tokens_llama3_1_fast || 0 },
+            flux_v1: { ...prev.flux_v1, generated: data.images_flux_v1 || 0 },
+            voice_agent: { ...prev.voice_agent, queries: data.queries_voice || 0 },
+          }));
+        }
+
+        const convs = convsRes.status === 'fulfilled' && Array.isArray(convsRes.value.data) ? convsRes.value.data : [];
+        const folders = foldersRes.status === 'fulfilled' && Array.isArray(foldersRes.value.data) ? foldersRes.value.data : [];
+        const snippets = snippetsRes.status === 'fulfilled' && Array.isArray(snippetsRes.value.data) ? snippetsRes.value.data : [];
+
+        setInitialConversations(convs);
+        setInitialFolders(folders);
+        setInitialSnippets(snippets);
+
+        const hasExistingAssets = convs.length > 0 || folders.length > 0 || snippets.length > 0;
+        // New users / accounts with no assets or avatar skip waiting immediately.
+        if (hasExistingAssets && resolvedAvatar) {
+          await preloadImage(resolvedAvatar);
+        }
+      } finally {
+        window.clearTimeout(safetyTimeout);
+        if (isActive && version === authVersion) setIsAssetsReady(true);
       }
     };
 
@@ -153,11 +202,16 @@ export default function Home() {
       const version = ++authVersion;
       setAuthenticationError(null);
       const nextUserId = session?.user.id || null;
-      if (currentUserId !== nextUserId) {
+      const isNewUserSession = currentUserId !== nextUserId;
+      if (isNewUserSession) {
         let savedUsage = {};
         try { savedUsage = nextUserId ? JSON.parse(localStorage.getItem(`chat_session_usage:${nextUserId}`) || '{}') : {}; } catch { /* Ignore corrupt local cache. */ }
         setSessionUsage({ ...structuredClone(EMPTY_SESSION_USAGE), ...savedUsage }); setUsageOwnerId(nextUserId);
         setIsAuthenticated(null);
+        setIsAssetsReady(false);
+        setInitialConversations(null);
+        setInitialFolders(null);
+        setInitialSnippets(null);
         setMessages([]); setConversationId(null); activeConvIdRef.current = null;
         conversationCacheRef.current.clear(); migratedImageConversationsRef.current.clear();
       }
@@ -177,6 +231,10 @@ export default function Home() {
       currentUserId = session?.user.id || null;
       setIsAuthenticated(!!session);
       if (!session) {
+        setIsAssetsReady(false);
+        setInitialConversations(null);
+        setInitialFolders(null);
+        setInitialSnippets(null);
         setMessages([]);
         setConversationId(null);
         activeConvIdRef.current = null;
@@ -191,7 +249,9 @@ export default function Home() {
         const providerPhoto = session.user.user_metadata?.avatar_url || session.user.user_metadata?.picture || null;
         setAvatarUrl(providerPhoto);
         if (session.user.email && providerPhoto) rememberLoginProfile(session.user.email, providerPhoto);
-        setTimeout(() => { if (isActive) void fetchUsageData(session.user); }, 0);
+        if (isNewUserSession) {
+          await preloadUserAssets(session.user, version);
+        }
       }
     };
 
@@ -318,10 +378,11 @@ export default function Home() {
     }
   };
 
-  if (isAuthenticated === null) {
+  if (isAuthenticated === null || (isAuthenticated === true && !isAssetsReady)) {
     return (
       <div className="flex h-screen items-center justify-center bg-[#1E1E1E] text-white">
         <VoidAuthLoader
+          label={isAuthenticated === true ? "Loading your workspace" : "Authenticating"}
           error={authenticationError}
           onRetry={() => window.location.reload()}
         />
@@ -347,6 +408,9 @@ export default function Home() {
         refreshKey={refreshKey}
         userName={userName}
         avatarUrl={avatarUrl}
+        initialConversations={initialConversations}
+        initialFolders={initialFolders}
+        initialSnippets={initialSnippets}
         sessionUsage={sessionUsage}
       />
       <div className="flex-1 h-full flex flex-col bg-gray-50 dark:bg-[#1E1E1E] relative overflow-hidden">

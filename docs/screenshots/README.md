@@ -2,22 +2,27 @@
 
 Screenshots stored in this folder are embedded directly in the root [README.md](../../README.md).
 
-## Captured Screens
+## Featured Screens
 
-| File | Feature / View | Source |
-| --- | --- | --- |
-| `login.png` | Sign-in and remembered profile screen | Live deployment (`https://void-omega-puce.vercel.app`) |
-| `ai-providers.png` | Settings → AI Providers, routing modes, and voice/image/search sections | `/dev-settings-preview` |
-| `answers-and-charts.png` | Structured presentation brief and native bar chart | `/dev-answer-preview` |
-| `diagrams.png` | Colorful Mermaid decision flowchart and radial mind map | `/dev-diagram-preview` |
-| `presentation-preview.png` | Visual Design Studio presentation editor (6-slide editorial deck) | `/dev-presentation-preview` |
-| `visual-studio.png` | Visual Design Studio poster layout | `/dev-visual-check` |
-| `web-artifacts.png` | Artifact Canvas with interactive 3D Three.js HTML preview | `/dev-preview-check` |
-| `workspace-files.png` | Workspace → Files with generated `.xlsx`, `.pptx`, `.pdf`, and `.docx` files | `/dev-workspace-preview` |
-| `code-workspace.png` | Workspace → Code executing Python in the isolated Pyodide sandbox | `/dev-workspace-preview` |
-| `chat-history.png` | Recent Chats modal with search and conversation folders | `/dev-history-preview` |
+| File | Feature / View |
+| --- | --- |
+| `hero-banner.png` | VOID overview banner featuring multi-provider orchestration |
+| `login.png` | Redesigned minimal dark-grid sign-in screen (email, OAuth, SMS, Terms) |
+| `model-selector.png` | Composer model switcher and reasoning effort selector |
+| `ai-providers.png` | Settings → AI Providers with masked BYOK keys, Voice Agent, Image generation, and Web search |
+| `orchestration.png` | Settings → Orchestration with Single / Sequential / Swarm modes, parallel workers, Quota Guard, and topology graph |
+| `routing.png` | Settings → Routing showing ordered Primary → Fallback chain |
+| `integrations.png` | Settings → Integrations with GitHub, Notion, Slack, Google Workspace, and Remote MCP Servers |
+| `personalization-skills.png` | Settings → Personalization → Skills with `.md` import and templates |
+| `live-orchestration.png` | Live orchestration execution state inside chat |
+| `research-citations.png` | Streaming research response with inline citation chips |
+| `benchmark-chart.png` | Native interactive Recharts benchmark bar chart |
+| `diagrams.png` | Vector Mermaid flowchart with zoom, reset, and SVG export |
+| `voice-mode.png` | Live multilingual voice listening mode |
+| `web-artifacts.png` | Sandboxed Artifact Canvas rendering an interactive 3D preview |
+| `code-workspace.png` | Isolated Pyodide Python execution inside Workspace → Code |
 
 ## Updating Screenshots
 
-1. Save updated PNG/WebP captures in this directory using crisp `1280x800` captures.
+1. Save updated PNG/WebP captures in this directory (mask or omit any real credentials).
 2. Verify all image links in `README.md` resolve cleanly and run `npm run check:repository` before committing.
